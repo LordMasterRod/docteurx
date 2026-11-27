@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#0b2545">
+<title>Consultation · Docteur X</title>
+<link rel="icon" type="image/png" href="img/favicon.png">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="stylesheet" href="styles.css?v=4.4.2">
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar" id="sidebar"></aside>
+
+  <div class="main">
+    <main class="page" id="page">
+
+      <!-- Vue : spécialités -->
+      <section id="view-specs">
+        <div class="page-head">
+          <div>
+            <p class="eyebrow">Consultation</p>
+            <h1>Choisissez une spécialité</h1>
+            <p>Répondez à quelques questions : nous vous orientons vers l'ordonnance, la téléconsultation ou l'urgence.</p>
+          </div>
+        </div>
+        <div class="spec-grid" id="spec-grid"></div>
+        <div class="notice notice-info mt-24"><i data-icon="info"></i><span>Le pré-diagnostic ne remplace pas l'avis d'un médecin. Toute ordonnance générée est relue et validée par un médecin avant d'être utilisable.</span></div>
+      </section>
+
+      <!-- Vue : diagnostic -->
+      <section id="view-diag" hidden>
+        <button class="btn btn-ghost btn-sm" style="margin:-6px 0 14px -10px" onclick="showSpecs()"><i data-icon="arrow-left" data-cls="ico-sm"></i> Toutes les spécialités</button>
+        <div class="page-narrow" style="margin:0" id="diag-inner"></div>
+      </section>
+
+    </main>
+  </div>
+</div>
+
+<script src="config.js?v=4.4.2"></script>
+<script src="api.js?v=4.4.2"></script>
+<script src="sidebar.js?v=4.4.2"></script>
+<script src="consentement.js?v=4.4.2"></script>
+<script src="camera.js?v=4.4.2"></script>
+<script>
+const user = buildSidebar('consultation.html', 'Consultation');
+// Consentement explicite avant toute question de santé (rafraîchi depuis le serveur : retrait possible ailleurs)
+if (user) DX_API.refreshUser().then(() => DX_CONSENT.exiger()).catch(() => DX_CONSENT.exiger());
+
+const SPECS = [
+  { id: 'generale',  label: 'Médecine générale', desc: 'Fièvre, douleurs, fatigue…',      icon: 'stethoscope', tone: 'tone-blue',   docs: 12, wait: '5 min' },
+  { id: 'pediatrie', label: 'Pédiatrie',         desc: 'Santé des enfants et nourrissons', icon: 'baby',        tone: 'tone-amber',  docs: 6,  wait: '10 min' },
+  { id: 'gyneco',    label: 'Gynécologie',       desc: 'Santé de la femme, grossesse',     icon: 'venus',       tone: 'tone-violet', docs: 5,  wait: '15 min' },
+  { id: 'cardio',    label: 'Cardiologie',       desc: 'Cœur, tension, palpitations',      icon: 'heart-pulse', tone: 'tone-red',    docs: 4,  wait: '20 min' },
+  { id: 'dermato',   label: 'Dermatologie',      desc: 'Peau, cheveux, ongles',            icon: 'microscope',  tone: 'tone-teal',   docs: 3,  wait: '25 min' },
+  { id: 'neuro',     label: 'Neurologie',        desc: 'Maux de tête, vertiges',           icon: 'brain',       tone: 'tone-violet', docs: 2,  wait: '30 min' },
+  { id: 'ophtalmo',  label: 'Ophtalmologie',     desc: 'Vue, yeux rouges, irritations',    icon: 'eye',         tone: 'tone-blue',   docs: 3,  wait: '20 min' },
+  { id: 'orl',       label: 'ORL',               desc: 'Oreilles, nez, gorge',             icon: 'ear',         tone: 'tone-green',  docs: 4,  wait: '15 min' },
+];
+
+const QUESTIONS = [
+  { id: 'symptome', label: 'Symptôme principal', q: 'Quel est votre symptôme principal ?', sub: 'Choisissez celui qui vous gêne le plus.',
+    opts: [
+      { v: 'douleur', l: 'Douleur intense',          d: 'Localisée ou diffuse',       i: 'zap',         t: 'tone-amber' },
+      { v: 'fievre',  l: 'Fièvre / frissons',        d: 'Sensation de chaud-froid',   i: 'thermometer', t: 'tone-red' },
+      { v: 'toux',    l: 'Toux / enrouement',        d: 'Sèche ou grasse',            i: 'wind',        t: 'tone-teal' },
+      { v: 'nausee',  l: 'Nausées / vomissements',   d: 'Troubles digestifs',         i: 'frown',       t: 'tone-green' },
+      { v: 'fatigue', l: 'Fatigue / faiblesse',      d: 'Manque d\'énergie',          i: 'battery',     t: 'tone-violet' },
+      { v: 'resp',    l: 'Difficulté à respirer',    d: 'Essoufflement, oppression',  i: 'activity',    t: 'tone-red' },
+    ] },
+  { id: 'intensite', label: 'Intensité', q: 'Quelle est l\'intensité de la gêne ?', sub: 'De légère à insupportable.',
+    opts: [
+      { v: 'legere',        l: 'Légère',         d: 'Gêne supportable',             i: 'smile', t: 'tone-green' },
+      { v: 'moderee',       l: 'Modérée',        d: 'Gêne mes activités',           i: 'meh',   t: 'tone-amber' },
+      { v: 'forte',         l: 'Forte',          d: 'Difficile à supporter',        i: 'frown', t: 'tone-red' },
+      { v: 'insupportable', l: 'Insupportable',  d: 'Je ne peux plus rien faire',   i: 'alert', t: 'tone-red' },
+    ] },
+  { id: 'duree', label: 'Durée', q: 'Depuis combien de temps ?', sub: 'Durée approximative des symptômes.',
+    opts: [
+      { v: '24h',  l: 'Moins de 24 h',         d: 'Depuis aujourd\'hui',   i: 'clock',    t: 'tone-blue' },
+      { v: '3j',   l: '1 à 3 jours',           d: 'Récent',                i: 'calendar', t: 'tone-blue' },
+      { v: '7j',   l: '4 à 7 jours',           d: 'Environ une semaine',   i: 'calendar', t: 'tone-violet' },
+      { v: 'plus', l: 'Plus d\'une semaine',   d: 'Persistant',            i: 'calendar', t: 'tone-amber' },
+    ] },
+  { id: 'fievre', label: 'Fièvre', q: 'Avez-vous de la fièvre ?', sub: 'Prenez votre température si possible.',
+    opts: [
+      { v: 'non',        l: 'Non',            d: 'Moins de 37,5 °C', i: 'check',       t: 'tone-green' },
+      { v: 'legere_f',   l: 'Légère',         d: 'Moins de 38,5 °C', i: 'thermometer', t: 'tone-amber' },
+      { v: 'elevee',     l: 'Élevée',         d: '38,5 à 40 °C',     i: 'thermometer', t: 'tone-red' },
+      { v: 'tres_haute', l: 'Très élevée',    d: 'Plus de 40 °C',    i: 'alert',       t: 'tone-red' },
+    ] },
+];
+
+let curSpec = null, step = -1, answers = {}, obs = '';
+const $inner = () => document.getElementById('diag-inner');
+
+/* ── Spécialités ── */
+document.getElementById('spec-grid').innerHTML = SPECS.map(s => `
+  <button class="card spec-card interactive" onclick="startDiag('${s.id}')">
+    <span class="tile-ico ${s.tone}">${icon(s.icon)}</span>
+    <div><h3>${s.label}</h3><p>${s.desc}</p></div>
+    <div class="meta" data-spec="${esc(s.label)}"><span>Médecins vérifiés…</span></div>
+  </button>`).join('');
+hydrateIcons();
+
+/* Nombre réel de médecins vérifiés par spécialité */
+DX_API.get('/medecins').then(docs => {
+  document.querySelectorAll('[data-spec]').forEach(el => {
+    const l = docs.filter(d => d.specialite === el.dataset.spec);
+    const dispo = l.filter(d => d.disponibilite === 'now').length;
+    el.innerHTML = l.length
+      ? `<span>${l.length} médecin${l.length > 1 ? 's' : ''} vérifié${l.length > 1 ? 's' : ''}</span><span>${dispo ? dispo + ' disponible' + (dispo > 1 ? 's' : '') : 'Relecture par le forum'}</span>`
+      : '<span>Relecture par le forum médecins</span>';
+  });
+}).catch(() => document.querySelectorAll('[data-spec]').forEach(el => { el.innerHTML = '<span>Relecture par un médecin</span>'; }));
+
+/* ── Photos jointes (3 au plus, compressées avant l'envoi) ── */
+let photos = [];
+function compresser(file) {
+  return new Promise((resolve, reject) => {
+    if (!/^image\//.test(file.type)) return reject(new Error('Choisissez une image (JPEG, PNG ou WebP).'));
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const max = 1600, r = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * r); c.height = Math.round(img.height * r);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL('image/jpeg', 0.82));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Image illisible.')); };
+    img.src = url;
+  });
+}
+async function ajouterPhotos(input) {
+  await ajouterFichiers([...input.files]);
+  input.value = '';
+}
+async function ajouterFichiers(fichiers) {
+  for (const f of fichiers) {
+    if (photos.length >= 3) { toast('Trois photos au maximum.', 'info'); break; }
+    try { photos.push(await compresser(f)); } catch (e) { toast(e.message, 'alert'); }
+  }
+  renderPhotos();
+}
+/** Photo prise dans l'application (caméra arrière par défaut, changement de caméra possible). */
+async function prendrePhoto() {
+  const f = await DX_CAMERA.prendre({ face: 'environment' });
+  if (f) await ajouterFichiers([f]);
+}
+function retirerPhoto(i) { photos.splice(i, 1); renderPhotos(); }
+function renderPhotos() {
+  const el = document.getElementById('photo-list');
+  if (!el) return;
+  el.innerHTML = photos.map((p, i) => `<span class="photo-thumb-wrap"><img class="photo-thumb" src="${p}" alt="Photo ${i + 1}"><button type="button" onclick="retirerPhoto(${i})" aria-label="Retirer la photo ${i + 1}">${icon('x')}</button></span>`).join('');
+  const btn = document.getElementById('photo-btns');
+  if (btn) btn.style.display = photos.length >= 3 ? 'none' : 'inline-flex';
+}
+
+function showSpecs() {
+  document.getElementById('view-specs').hidden = false;
+  document.getElementById('view-diag').hidden = true;
+  step = -1; answers = {}; obs = ''; photos = [];
+  window.scrollTo({ top: 0 });
+}
+
+function startDiag(id) {
+  curSpec = SPECS.find(s => s.id === id);
+  step = -1; answers = {}; obs = '';
+  document.getElementById('view-specs').hidden = true;
+  document.getElementById('view-diag').hidden = false;
+  renderIntro();
+}
+
+/* ── Intro ── */
+function renderIntro() {
+  $inner().innerHTML = `
+    <div class="card card-pad" style="padding:28px">
+      <div style="display:flex;gap:16px;align-items:center;margin-bottom:18px">
+        <span class="tile-ico ${curSpec.tone}" style="width:56px;height:56px;border-radius:16px">${icon(curSpec.icon, 'ico-lg')}</span>
+        <div><p class="eyebrow" style="margin:0">Pré-diagnostic</p><h1 style="font-size:23px;font-weight:800">${curSpec.label}</h1></div>
+      </div>
+      <p class="muted" style="font-size:14.5px;line-height:1.65">Répondez à ${QUESTIONS.length} questions (environ 1 minute). Selon vos réponses, vous serez orienté vers l'une de ces prises en charge :</p>
+      <div class="list" style="margin:18px -28px 0;border-top:1px solid var(--border)">
+        <div class="list-row" style="padding:14px 28px"><span class="tile-ico tone-green">${icon('file')}</span><div class="grow"><div class="title">Ordonnance numérique</div><div class="sub">Proposée puis validée par un médecin du forum</div></div></div>
+        <div class="list-row" style="padding:14px 28px"><span class="tile-ico tone-blue">${icon('video')}</span><div class="grow"><div class="title">Téléconsultation</div><div class="sub">Un médecin disponible prend votre dossier en charge</div></div></div>
+        <div class="list-row" style="padding:14px 28px"><span class="tile-ico tone-red">${icon('ambulance')}</span><div class="grow"><div class="title">Urgence</div><div class="sub">Appel du numéro d'urgence et alerte à l'équipe médicale de garde</div></div></div>
+      </div>
+    </div>
+    <div class="notice notice-warn mt-24">${icon('info')}<span>Ce questionnaire ne remplace pas l'avis d'un médecin. En cas de danger immédiat, appelez directement le <b>${DX_CONFIG.emergencyDisplay}</b>.</span></div>
+    <button class="btn btn-primary btn-lg btn-block mt-24" onclick="goNext()">Commencer le questionnaire ${icon('arrow-right')}</button>`;
+}
+
+/* ── Questions ── */
+function renderQuestion() {
+  const q = QUESTIONS[step];
+  const tot = QUESTIONS.length;
+  const isLast = step === tot - 1;
+  $inner().innerHTML = `
+    <div class="stepper">${QUESTIONS.map((_, i) => `<i class="${i <= step ? 'done' : ''}"></i>`).join('')}</div>
+    <div class="step-meta"><span>Étape <b>${step + 1}</b> sur ${tot} · ${q.label}</span><span>${curSpec.label}</span></div>
+    <div class="card card-pad" style="padding:26px">
+      <h2 class="q-title">${q.q}</h2>
+      <p class="q-sub">${q.sub}</p>
+      <div class="options" role="radiogroup">
+        ${q.opts.map(o => `
+          <button class="option ${answers[q.id] === o.v ? 'sel' : ''}" role="radio" aria-checked="${answers[q.id] === o.v}" onclick="pick('${q.id}','${o.v}',this)">
+            <span class="tile-ico ${o.t}">${icon(o.i)}</span>
+            <div><strong>${o.l}</strong><span>${o.d}</span></div>
+            <span class="radio"></span>
+          </button>`).join('')}
+      </div>
+      ${isLast ? `
+        <div class="field" style="margin:22px 0 0">
+          <label class="label" for="obs-field">Observations (facultatif)</label>
+          <textarea class="textarea" id="obs-field" placeholder="Antécédents, allergies, médicaments déjà pris, autres symptômes…">${esc(obs)}</textarea>
+        </div>
+        <div style="margin-top:12px">
+          <input type="file" id="photo-input" accept="image/*" multiple hidden onchange="ajouterPhotos(this)">
+          <span id="photo-btns" style="display:inline-flex;gap:8px;flex-wrap:wrap">
+            ${DX_CAMERA.disponible() ? `<button class="btn btn-secondary btn-sm" type="button" id="photo-cam" onclick="prendrePhoto()">${icon('camera', 'ico-sm')} Prendre une photo</button>` : ''}
+            <button class="btn btn-secondary btn-sm" type="button" id="photo-btn" onclick="document.getElementById('photo-input').click()">${icon('image', 'ico-sm')} Choisir une image</button>
+          </span>
+          <span class="muted" style="font-size:12px;margin-left:6px">Lésion, éruption, ordonnance précédente… (3 au plus)</span>
+          <div class="photo-grid" id="photo-list"></div>
+        </div>` : ''}
+    </div>
+    <div class="q-nav">
+      <button class="btn btn-secondary" onclick="goPrev()">${icon('arrow-left')} ${step > 0 ? 'Précédent' : 'Introduction'}</button>
+      ${isLast
+        ? `<button class="btn btn-primary btn-lg" onclick="submitDiag()" ${answers[q.id] ? '' : 'disabled'} id="next-btn">Analyser mes réponses ${icon('arrow-right')}</button>`
+        : `<button class="btn btn-primary" onclick="goNext()" ${answers[q.id] ? '' : 'disabled'} id="next-btn">Suivant ${icon('arrow-right')}</button>`}
+    </div>`;
+}
+
+function pick(qid, val, el) {
+  answers[qid] = val;
+  el.parentElement.querySelectorAll('.option').forEach(o => { o.classList.remove('sel'); o.setAttribute('aria-checked', 'false'); });
+  el.classList.add('sel');
+  el.setAttribute('aria-checked', 'true');
+  document.getElementById('next-btn').disabled = false;
+  if (step < QUESTIONS.length - 1) setTimeout(goNext, 280);
+}
+function goNext() { step++; step < QUESTIONS.length ? renderQuestion() : renderProcessing(); window.scrollTo({ top: 0 }); }
+function goPrev() { const f = document.getElementById('obs-field'); if (f) obs = f.value; step--; step < 0 ? renderIntro() : renderQuestion(); }
+function submitDiag() { obs = document.getElementById('obs-field')?.value.trim() || ''; renderProcessing(); }
+
+/* ── Analyse ── */
+function renderProcessing() {
+  $inner().innerHTML = `
+    <div class="card" style="text-align:center;padding:64px 24px">
+      <div class="spinner"></div>
+      <h2 style="font-size:20px;font-weight:800">Analyse de vos réponses…</h2>
+      <p class="muted" style="margin-top:6px">Nous évaluons vos symptômes et préparons votre orientation.</p>
+    </div>`;
+  setTimeout(renderResult, 1800);
+}
+
+function evalDiag() {
+  const a = answers;
+  if (a.intensite === 'insupportable' || a.fievre === 'tres_haute')
+    return { type: 'ambulance', title: 'Urgence — prise en charge immédiate', tone: 'red', icon: 'ambulance',
+      desc: 'Votre état nécessite une prise en charge immédiate. Appelez le numéro d\'urgence et alertez l\'équipe médicale de garde.',
+      conseils: ['Restez allongé(e) et au calme.', 'Ne mangez ni ne buvez rien.', 'Desserrez vos vêtements et gardez votre téléphone à portée.'], ordo: [] };
+  if (a.intensite === 'forte' || a.fievre === 'elevee' || a.symptome === 'resp')
+    return { type: 'teleconsultation', title: 'Téléconsultation recommandée', tone: 'blue', icon: 'video',
+      desc: 'Votre situation doit être évaluée par un médecin. Envoyez votre dossier, puis écrivez à un médecin disponible.',
+      conseils: ['Reposez-vous et hydratez-vous.', 'Prenez votre température régulièrement.', 'Si les symptômes s\'aggravent, contactez l\'urgence.'],
+      ordo: [{ med: 'Paracétamol 1 g', pos: '1 comprimé toutes les 6 h', duree: '5 jours' }, { med: 'Ibuprofène 400 mg', pos: '1 comprimé 3 fois par jour, au repas', duree: '3 jours' }] };
+  return { type: 'ordonnance', title: 'Ordonnance préliminaire générée', tone: 'green', icon: 'file',
+    desc: 'Une ordonnance préliminaire a été préparée. Elle sera relue par un médecin du forum avant d\'être utilisable.',
+    conseils: ['Reposez-vous et limitez les sorties.', 'Hydratez-vous régulièrement.', 'Ne commencez aucun traitement avant la validation du médecin.'],
+    ordo: [{ med: 'Paracétamol 500 mg', pos: '2 comprimés toutes les 6 h', duree: '5 jours' }, { med: 'Amoxicilline 500 mg', pos: '1 comprimé 3 fois par jour', duree: '7 jours' }, { med: 'Vitamine C 500 mg', pos: '1 comprimé par jour', duree: '10 jours' }] };
+}
+
+const TONES = {
+  red:   { bg: 'var(--danger-50)',  bd: '#fbd0cc', fg: 'var(--danger-600)', tile: 'tone-red',   btn: 'btn-danger' },
+  blue:  { bg: 'var(--primary-50)', bd: 'var(--primary-100)', fg: 'var(--primary-600)', tile: 'tone-blue', btn: 'btn-primary' },
+  green: { bg: 'var(--success-50)', bd: '#bfe9d7', fg: '#08805a', tile: 'tone-green', btn: 'btn-success' },
+};
+
+let lastResult = null;
+function renderResult() {
+  const res = lastResult = evalDiag();
+  const t = TONES[res.tone];
+  const date = new Date().toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' });
+  const label = (qid, v) => QUESTIONS.find(q => q.id === qid).opts.find(o => o.v === v)?.l || v;
+  const ACTION = {
+    ambulance:        `<a class="btn btn-danger btn-lg" href="${DX_CONFIG.emergencyTel}">${icon('phone')} Appeler le ${DX_CONFIG.emergencyDisplay}</a><button class="btn btn-secondary btn-lg" onclick="doAction()">${icon('siren')} Alerter l'équipe médicale</button>`,
+    teleconsultation: `<button class="btn btn-primary btn-lg" onclick="doAction()">${icon('video')} Envoyer et écrire à un médecin</button>`,
+    ordonnance:       `<button class="btn btn-success btn-lg" onclick="doAction()">${icon('send')} Envoyer au médecin pour validation</button>`,
+  }[res.type];
+
+  $inner().innerHTML = `
+    <div class="result-head" style="background:${t.bg};border-color:${t.bd}">
+      <span class="tile-ico ${t.tile}" style="background:#fff">${icon(res.icon, 'ico-lg')}</span>
+      <div><p class="eyebrow" style="color:${t.fg};margin:0">Résultat · ${curSpec.label}</p><h2 style="color:${t.fg}">${res.title}</h2><p style="color:var(--text-2)">${res.desc}</p></div>
+    </div>
+
+    <section class="card card-pad">
+      <h3 style="font-size:15px;font-weight:700;margin-bottom:10px;display:flex;gap:8px;align-items:center">${icon('sparkle', 'ico-sm')} Conseils immédiats</h3>
+      <ul style="list-style:none" class="first-aid">${res.conseils.map((c, i) => `<li><b>${i + 1}</b>${c}</li>`).join('')}</ul>
+    </section>
+
+    ${res.ordo.length ? `
+    <section class="card rx mt-24">
+      <div class="rx-head">
+        <div><h3>${icon('file')} Ordonnance préliminaire</h3><span>Patient : ${esc(user?.name || '—')} · ${date}</span></div>
+        <span class="badge badge-amber">À valider</span>
+      </div>
+      <div>${res.ordo.map(m => `
+        <div class="rx-line"><div><strong>${m.med}</strong><div class="pos">${m.pos}</div></div><span class="badge badge-gray no-dot">${m.duree}</span></div>`).join('')}
+      </div>
+    </section>
+    <div class="notice notice-warn mt-24">${icon('alert')}<span>Ne prenez pas ces médicaments avant la validation de l'ordonnance par un médecin. Signalez-lui toute allergie connue.</span></div>` : ''}
+
+    <section class="card card-pad mt-24">
+      <h3 style="font-size:15px;font-weight:700;margin-bottom:14px;display:flex;gap:8px;align-items:center">${icon('clipboard', 'ico-sm')} Récapitulatif du dossier</h3>
+      <dl class="kv">
+        ${QUESTIONS.map(q => `<dt>${q.label}</dt><dd>${esc(label(q.id, answers[q.id]))}</dd>`).join('')}
+        ${obs ? `<dt>Observations</dt><dd>${esc(obs)}</dd>` : ''}
+        ${photos.length ? `<dt>Photos</dt><dd>${photos.length} jointe${photos.length > 1 ? 's' : ''}</dd>` : ''}
+      </dl>
+    </section>
+
+    <div id="r-actions" style="display:flex;gap:12px;flex-wrap:wrap;margin-top:24px">
+      ${ACTION}
+      <button class="btn btn-ghost btn-lg" onclick="showSpecs()">${icon('refresh')} Nouveau diagnostic</button>
+    </div>`;
+}
+
+/* Envoie le dossier au serveur (POST /api/ordonnances) */
+async function saveCase() {
+  const label = (qid, v) => QUESTIONS.find(q => q.id === qid).opts.find(o => o.v === v)?.l || v;
+  await DX_CONSENT.exiger();
+  await DX_IDENTITE.exiger();
+  const u = getUser() || {};
+  return DX_API.post('/ordonnances', {
+    dateNaissance: u.dateNaissance, sexe: u.sexe,
+    specialite: curSpec.label,
+    motif: `${label('symptome', answers.symptome)} — intensité ${label('intensite', answers.intensite).toLowerCase()}, ${label('duree', answers.duree).toLowerCase()}`,
+    fievre: label('fievre', answers.fievre),
+    observations: obs,
+    orientation: lastResult.type,
+    medicaments: lastResult.ordo.map(m => m.med),
+  });
+}
+
+async function doAction() {
+  const res = lastResult;
+  const label = (qid, v) => QUESTIONS.find(q => q.id === qid).opts.find(o => o.v === v)?.l || v;
+  if (res.type === 'ambulance') {
+    // L'alerte se complète sur la page Urgence (adresse, téléphone, position).
+    const params = new URLSearchParams({
+      situation: 'Autre urgence',
+      description: `Pré-diagnostic ${curSpec.label} : ${label('symptome', answers.symptome)}, intensité ${label('intensite', answers.intensite).toLowerCase()}, fièvre ${label('fievre', answers.fievre).toLowerCase()}.${obs ? ' ' + obs : ''}`.slice(0, 1000),
+      source: 'pre_diagnostic',
+    });
+    window.location.href = 'urgence.html?' + params;
+    return;
+  }
+  const MSG = {
+    ordonnance:       ['Ordonnance envoyée aux médecins. Vous serez notifié dès sa validation.', 'notice-ok', 'check-circle'],
+    teleconsultation: ['Dossier transmis aux médecins. Choisissez maintenant un médecin pour lui écrire…', 'notice-info', 'video'],
+  }[res.type];
+  document.querySelectorAll('#r-actions button').forEach(b => b.disabled = true);
+  let dossier;
+  try { dossier = await saveCase(); }
+  catch (e) {
+    document.querySelectorAll('#r-actions button').forEach(b => b.disabled = false);
+    return toast("Envoi impossible : " + e.message, 'alert');
+  }
+  let echecs = 0;
+  for (const p of photos) {
+    try { await DX_API.post(`/ordonnances/${dossier.id}/photos`, { typeMime: 'image/jpeg', donnees: p }); }
+    catch { echecs++; }
+  }
+  if (echecs) toast(`${echecs} photo${echecs > 1 ? 's' : ''} n'a pas pu être envoyée.`, 'alert');
+  photos = [];
+  document.getElementById('r-actions').innerHTML = `
+    <div class="notice ${MSG[1]}" style="flex:1 1 100%">${icon(MSG[2])}<span><b>${MSG[0]}</b></span></div>
+    <button class="btn btn-secondary" onclick="showSpecs()">${icon('refresh')} Nouveau diagnostic</button>
+    <a href="home.html" class="btn btn-ghost">Retour à l'accueil</a>`;
+  if (res.type === 'teleconsultation') setTimeout(() => {
+    window.location.href = 'teleconsultation.html?' + new URLSearchParams({ specialite: curSpec.label, dossier: dossier.id });
+  }, 1800);
+}
+</script>
+</body>
+</html>

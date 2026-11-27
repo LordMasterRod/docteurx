@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#0b2545">
+<title>Forum médecins · Docteur X</title>
+<link rel="icon" type="image/png" href="img/favicon.png">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="stylesheet" href="styles.css?v=4.4.2">
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar" id="sidebar"></aside>
+
+  <div class="main">
+    <main class="page">
+      <div class="page-head">
+        <div>
+          <p class="eyebrow">Forum médecins</p>
+          <h1>Ordonnances à valider</h1>
+          <p>Relisez les ordonnances préliminaires générées par le pré-diagnostic, puis validez-les ou ajustez-les.</p>
+        </div>
+        <span class="badge badge-amber" id="pending-ct"></span>
+      </div>
+
+      <div class="row-between" style="margin-bottom:18px;flex-wrap:wrap">
+        <div class="chips" id="filters"></div>
+        <div class="search" style="width:min(320px,100%)">
+          <i data-icon="search" data-cls="ico-sm"></i>
+          <input type="search" id="q" placeholder="Rechercher un patient ou un diagnostic" style="height:40px;font-size:13.5px;padding-left:40px" aria-label="Rechercher">
+        </div>
+      </div>
+
+      <div id="list"></div>
+    </main>
+  </div>
+</div>
+
+<!-- Fenêtre d'ajustement -->
+<div class="modal-backdrop" id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+  <div class="modal">
+    <div class="modal-head">
+      <h3 id="modal-title">Ajuster l'ordonnance</h3>
+      <button class="icon-btn" onclick="closeModal()" aria-label="Fermer"><i data-icon="x"></i></button>
+    </div>
+    <div class="modal-body">
+      <p class="muted" id="modal-sub" style="font-size:13px;margin-bottom:14px"></p>
+      <div class="field">
+        <label class="label" for="m-rx">Prescription ajustée</label>
+        <textarea class="textarea" id="m-rx" rows="4"></textarea>
+      </div>
+      <div class="field" style="margin:0">
+        <label class="label" for="m-note">Note pour le patient</label>
+        <textarea class="textarea" id="m-note" rows="3" placeholder="Ex. : à prendre pendant les repas, revenir si la fièvre persiste après 48 h."></textarea>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-secondary" onclick="closeModal()">Annuler</button>
+      <button class="btn btn-primary" onclick="saveEdit()"><i data-icon="check"></i> Enregistrer l'ajustement</button>
+    </div>
+  </div>
+</div>
+
+<script src="config.js?v=4.4.2"></script>
+<script src="api.js?v=4.4.2"></script>
+<script src="sidebar.js?v=4.4.2"></script>
+<script src="print.js?v=4.4.2"></script>
+<script>
+const user = buildSidebar('forum.html', 'Forum médecins');
+
+/* Les ordonnances viennent de l'API (GET /api/ordonnances) */
+const toItem = (o) => ({
+  id: o.id, patient: o.patient, spec: o.specialite, diag: o.motif, fievre: o.fievre, obs: o.observations,
+  ordo: o.medicaments || [], statut: o.statut, note: o.note, medecin: o.medecin, ordre: o.medecinNumeroOrdre,
+  photos: o.photos || [], creeLe: o.creeLe, brut: o, age: o.patientAge, sexe: o.patientSexe,
+  ts: new Date(o.creeLe).getTime(),
+  isNew: o.statut === 'en_attente' && Date.now() - new Date(o.creeLe).getTime() < 60 * 60e3,
+});
+let items = [];
+let curFilter = 'tous', editing = null, cibleVue = false;
+let cible = Number(new URLSearchParams(location.search).get('id')) || null;
+
+const LBL = { en_attente: 'En attente', validee: 'Validée', modifiee: 'Ajustée' };
+const BADGE = { en_attente: 'badge-amber', validee: 'badge-green', modifiee: 'badge-blue' };
+
+function renderFilters() {
+  const F = { tous: 'Toutes', en_attente: 'En attente', validee: 'Validées', modifiee: 'Ajustées' };
+  document.getElementById('filters').innerHTML = Object.entries(F).map(([k, l]) => {
+    const n = k === 'tous' ? items.length : items.filter(i => i.statut === k).length;
+    return `<button class="chip ${curFilter === k ? 'active' : ''}" onclick="curFilter='${k}';renderFilters();render()">${l}<span class="count">${n}</span></button>`;
+  }).join('');
+  const p = items.filter(i => i.statut === 'en_attente').length;
+  document.getElementById('pending-ct').textContent = p ? `${p} en attente de validation` : 'Tout est à jour';
+}
+
+function render() {
+  const q = document.getElementById('q').value.trim().toLowerCase();
+  const list = items.filter(i => (curFilter === 'tous' || i.statut === curFilter) &&
+    (!q || (i.patient + ' ' + i.diag + ' ' + i.spec).toLowerCase().includes(q)));
+  const el = document.getElementById('list');
+  if (!list.length) {
+    el.innerHTML = `<div class="card empty"><span class="tile-ico tone-green">${icon('check-circle', 'ico-lg')}</span><h3>Aucune ordonnance ici</h3><p>Aucune entrée ne correspond à ce filtre pour le moment.</p></div>`;
+    return;
+  }
+  el.innerHTML = list.map(it => `
+    <article class="card case ${it.isNew && it.statut === 'en_attente' ? 'is-new' : ''} ${it.id === cible ? 'is-target' : ''}" id="case-${it.id}">
+      <div class="case-top">
+        <span class="avatar">${esc(initials(it.patient.replace('Patient ', 'P ')))}</span>
+        <div class="grow">
+          <strong>${esc(it.patient)} ${it.isNew && it.statut === 'en_attente' ? '<span class="new-pill">NOUVEAU</span>' : ''}</strong>
+          <div class="sub">${it.age || it.sexe ? `<b class="pt-id">${[it.age, { F: 'Femme', M: 'Homme' }[it.sexe]].filter(Boolean).map(esc).join(' · ')}</b> · ` : '<b class="pt-id pt-id-manque">Âge et sexe non renseignés</b> · '}${esc(it.spec || 'Consultation')} · ${ago(it.creeLe)}</div>
+        </div>
+        <span class="badge ${BADGE[it.statut]}">${LBL[it.statut]}</span>
+      </div>
+      <div class="case-body">
+        <div><b>Motif :</b> ${esc(it.diag)}${it.fievre ? ` · <b>Fièvre :</b> ${esc(it.fievre)}` : ''}</div>
+        ${it.obs ? `<div style="margin-top:6px"><b>Observations :</b> ${esc(it.obs)}</div>` : ''}
+        ${it.photos.length ? `<div class="photo-grid">${it.photos.map(p => `<img alt="Photo jointe par le patient" data-photo="/ordonnances/${it.id}/photos/${p}" loading="lazy">`).join('')}</div>` : ''}
+        ${it.ordo?.length ? `<div class="rx-mini">${it.ordo.map(m => `<span>${esc(m)}</span>`).join('')}</div>` : ''}
+        ${it.note ? `<div style="margin-top:8px;color:var(--primary-600)"><b>Note du médecin :</b> ${esc(it.note)}</div>` : ''}
+        ${it.medecin && it.statut !== 'en_attente' ? `<div class="muted" style="margin-top:6px;font-size:12.5px">Traitée par ${esc(it.medecin)}${it.ordre ? ' · N° d\'Ordre ' + esc(it.ordre) : ''}</div>` : ''}
+      </div>
+      ${it.statut !== 'en_attente' ? `<div class="case-actions"><button class="btn btn-ghost btn-sm" type="button" onclick="DX_PRINT.ordonnance(items.find(x => x.id === ${it.id}).brut)">${icon('printer', 'ico-sm')} Imprimer (PDF)</button></div>` : ''}
+      ${it.statut === 'en_attente' ? `
+        <div class="case-actions">
+          <button class="btn btn-secondary btn-sm" onclick="openEdit(${it.id})">${icon('edit', 'ico-sm')} Ajuster</button>
+          <button class="btn btn-success btn-sm" onclick="validate(${it.id})">${icon('check', 'ico-sm')} Valider</button>
+        </div>` : ''}
+    </article>`).join('');
+  el.querySelectorAll('img[data-photo]').forEach(img => loadProtectedImage(img, img.dataset.photo));
+  if (cible && !cibleVue) {
+    const c = document.getElementById('case-' + cible);
+    if (c) { cibleVue = true; c.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+  }
+}
+
+/* Agrandir une photo jointe */
+document.getElementById('list').addEventListener('click', e => {
+  const img = e.target.closest('img[data-photo]');
+  if (!img || !img.src) return;
+  const box = document.createElement('div');
+  box.className = 'lightbox';
+  box.innerHTML = `<img alt="Photo jointe par le patient">`;
+  box.querySelector('img').src = img.src;
+  box.addEventListener('click', () => box.remove());
+  document.body.appendChild(box);
+});
+
+function replaceItem(o) {
+  const i = items.findIndex(x => x.id === o.id);
+  if (i >= 0) items[i] = toItem(o);
+  renderFilters(); render(); DX_NOTIF.refresh();
+}
+
+async function validate(id) {
+  const it = items.find(i => i.id === id);
+  try {
+    replaceItem(await DX_API.post(`/ordonnances/${id}/validation`));
+    toast(`Ordonnance de ${it.patient} validée.`);
+  } catch (e) { toast(e.message, 'alert'); }
+}
+
+function openEdit(id) {
+  editing = items.find(i => i.id === id);
+  document.getElementById('modal-sub').textContent = `${editing.patient} · ${editing.diag}`;
+  document.getElementById('m-rx').value = (editing.ordo || []).join('\n');
+  document.getElementById('m-note').value = editing.note || '';
+  document.getElementById('modal').classList.add('show');
+  document.getElementById('m-rx').focus();
+}
+function closeModal() { document.getElementById('modal').classList.remove('show'); editing = null; }
+async function saveEdit() {
+  if (!editing) return;
+  const medicaments = document.getElementById('m-rx').value.split('\n').map(s => s.trim()).filter(Boolean);
+  const note = document.getElementById('m-note').value.trim();
+  const { id, patient } = editing;
+  try {
+    const o = await DX_API.put(`/ordonnances/${id}/ajustement`, { medicaments, note });
+    closeModal();
+    replaceItem(o);
+    toast(`Ordonnance de ${patient} ajustée.`);
+  } catch (e) { toast(e.message, 'alert'); }
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+document.getElementById('modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
+document.getElementById('q').addEventListener('input', render);
+
+async function load(silencieux = false) {
+  if (!silencieux) document.getElementById('list').innerHTML = `<div class="card" style="text-align:center;padding:48px"><div class="spinner"></div><p class="muted">Chargement des ordonnances…</p></div>`;
+  try {
+    items = (await DX_API.get('/ordonnances')).map(toItem);
+  } catch (e) {
+    document.getElementById('list').innerHTML = `<div class="card empty"><h3>Chargement impossible</h3><p>${esc(e.message)}</p></div>`;
+    return;
+  }
+  renderFilters();
+  render();
+}
+// Nouvelle demande reçue pendant que la page est ouverte
+window.addEventListener('dx:notification', e => { if (e.detail.type === 'ORDONNANCE') load(true); });
+window.addEventListener('dx:open', e => {
+  cible = Number(new URLSearchParams(e.detail.lien.split('?')[1] || '').get('id')) || null;
+  cibleVue = false; curFilter = 'tous'; load(true);
+});
+if (user) load();
+</script>
+</body>
+</html>

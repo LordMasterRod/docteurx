@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#0b2545">
+<title>Mon officine · Docteur X</title>
+<link rel="icon" type="image/png" href="img/favicon.png">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="stylesheet" href="styles.css?v=4.4.2">
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar" id="sidebar"></aside>
+  <div class="main">
+    <main class="page">
+      <div class="page-head">
+        <div>
+          <p class="eyebrow">Espace pharmacien</p>
+          <h1>Mon officine</h1>
+          <p>Ces informations sont montrées aux patients quand ils choisissent une pharmacie. Fermez l'officine aux commandes pendant un congé ou un inventaire.</p>
+        </div>
+        <span class="badge" id="visible"></span>
+      </div>
+
+      <section class="card" aria-labelledby="off-title">
+        <div class="card-head">
+          <h2 id="off-title">Fiche de l'officine</h2>
+          <button class="btn btn-ghost btn-sm" type="button" id="imprimer"><i data-icon="printer" data-cls="ico-sm"></i> Imprimer</button>
+        </div>
+        <form class="card-body" id="off-form" style="display:grid;gap:14px">
+          <div class="grid-2-eq">
+            <div><label class="label" for="o-nom">Nom</label><input class="input" id="o-nom" maxlength="120" required></div>
+            <div><label class="label" for="o-tel">Téléphone</label><input class="input" id="o-tel" type="tel" required></div>
+            <div><label class="label" for="o-adr">Adresse</label><input class="input" id="o-adr" maxlength="250" required></div>
+            <div><label class="label" for="o-com">Commune</label><input class="input" id="o-com" maxlength="80" required></div>
+            <div><label class="label" for="o-h">Horaires</label><input class="input" id="o-h" maxlength="120" placeholder="Lun–sam 8h–21h"></div>
+            <div><label class="label" for="o-aut">N° d'autorisation d'ouverture</label><input class="input" id="o-aut" maxlength="60"></div>
+            <div><label class="label" for="o-frais">Frais de livraison (FC)</label><input class="input" id="o-frais" type="number" min="0" max="100000" step="500"></div>
+          </div>
+          <div style="display:flex;gap:18px;flex-wrap:wrap">
+            <label class="check-line"><input type="checkbox" id="o-ouverte"> <span>Ouverte aux commandes</span></label>
+            <label class="check-line"><input type="checkbox" id="o-livraison"> <span>Je livre à domicile</span></label>
+          </div>
+          <div><button class="btn btn-primary" type="submit">Enregistrer</button></div>
+        </form>
+      </section>
+    </main>
+  </div>
+</div>
+<script src="config.js?v=4.4.2"></script>
+<script src="api.js?v=4.4.2"></script>
+<script src="sidebar.js?v=4.4.2"></script>
+<script src="print.js?v=4.4.2"></script>
+<script>
+const user = buildSidebar('fiche-officine.html', 'Mon officine');
+const $ = id => document.getElementById(id);
+let officine = null;
+
+function afficher(o) {
+  officine = o;
+  $('o-nom').value = o.nom; $('o-tel').value = o.telephone || ''; $('o-adr').value = o.adresse; $('o-com').value = o.commune;
+  $('o-h').value = o.horaires || ''; $('o-aut').value = o.autorisation || ''; $('o-frais').value = o.fraisLivraison;
+  $('o-ouverte').checked = o.ouverte; $('o-livraison').checked = o.livraison;
+  const v = $('visible');
+  v.className = 'badge ' + (o.visible ? 'badge-green' : 'badge-amber');
+  v.textContent = o.visible ? 'Visible des patients' : o.statutPharmacien !== 'actif' ? 'Invisible : compte en vérification' : 'Invisible : officine fermée';
+}
+
+async function load() {
+  try { afficher(await DX_API.get('/officine')); } catch (e) { toast(e.message, 'alert'); }
+}
+
+$('off-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const btn = e.submitter; btn.disabled = true;
+  try {
+    afficher(await DX_API.put('/officine', { nom: $('o-nom').value, telephone: $('o-tel').value, adresse: $('o-adr').value, commune: $('o-com').value,
+      horaires: $('o-h').value, autorisation: $('o-aut').value, fraisLivraison: Number($('o-frais').value),
+      ouverte: $('o-ouverte').checked, livraison: $('o-livraison').checked }));
+    toast('Officine enregistrée.');
+  } catch (err) { toast(err.message, 'alert'); }
+  finally { btn.disabled = false; }
+});
+
+$('imprimer').addEventListener('click', () => {
+  if (!officine) return;
+  const o = officine, P = DX_PRINT;
+  DX_PRINT.imprimer({
+    titre: "Fiche de l'officine", sousTitre: o.nom, fichier: `Fiche officine - ${o.nom}`,
+    corps: P.champs([['Nom', o.nom], ['Adresse', o.adresse], ['Commune', o.commune], ['Téléphone', o.telephone],
+      ['Horaires', o.horaires], ["N° d'autorisation", o.autorisation], ['Pharmacien titulaire', user.nom],
+      ["N° d'Ordre", user.numeroOrdre], ['Commandes', o.ouverte ? 'Ouverte' : 'Fermée'],
+      ['Livraison', o.livraison ? 'Oui · ' + P.fc(o.fraisLivraison) : 'Non (retrait seulement)'],
+      ['Statut sur la plateforme', o.visible ? 'Visible des patients' : 'Non visible']]),
+  });
+});
+window.addEventListener('dx:compte', load);
+if (user) load();
+</script>
+</body>
+</html>

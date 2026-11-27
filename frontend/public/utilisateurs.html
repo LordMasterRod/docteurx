@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#0b2545">
+<title>Utilisateurs · Docteur X</title>
+<link rel="icon" type="image/png" href="img/favicon.png">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="stylesheet" href="styles.css?v=4.4.2">
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar" id="sidebar"></aside>
+  <div class="main">
+    <main class="page">
+      <div class="page-head">
+        <div>
+          <p class="eyebrow">Administration</p>
+          <h1>Utilisateurs</h1>
+          <p>Tous les comptes : recherche, suspension, mot de passe temporaire. Les opérateurs d'urgence et les administrateurs se créent ici.</p>
+        </div>
+        <button class="btn btn-primary" type="button" id="new-btn"><i data-icon="user-plus" data-cls="ico-sm"></i> Nouveau compte</button>
+      </div>
+
+      <div class="row-between" style="margin-bottom:16px;flex-wrap:wrap;gap:12px">
+        <div class="chips" id="roles" role="group" aria-label="Filtrer par rôle"></div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          <select class="select" id="statut" style="height:40px;width:auto;font-size:13.5px" aria-label="Filtrer par statut">
+            <option value="tous">Tous les statuts</option><option value="actif">Actifs</option><option value="suspendu">Suspendus</option>
+            <option value="en_attente">En attente</option><option value="refuse">Refusés</option>
+          </select>
+          <div class="search" style="width:min(300px,100%)">
+            <i data-icon="search" data-cls="ico-sm"></i>
+            <input type="search" id="q" placeholder="Nom, e-mail, téléphone, n° d'Ordre" style="height:40px;font-size:13.5px;padding-left:40px" aria-label="Rechercher un compte">
+          </div>
+        </div>
+      </div>
+
+      <div class="split">
+        <section class="card" style="overflow:hidden" aria-label="Liste des comptes"><div id="queue"><p class="empty-state">Chargement…</p></div></section>
+        <section class="card" id="detail" aria-live="polite"><div class="empty"><h3>Sélectionnez un compte</h3><p>Détail, suspension et réinitialisation du mot de passe.</p></div></section>
+      </div>
+    </main>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="new-modal" role="dialog" aria-modal="true" aria-labelledby="new-title">
+  <div class="modal">
+    <div class="modal-head"><h3 id="new-title">Nouveau compte</h3><button class="icon-btn" type="button" data-close aria-label="Fermer"><i data-icon="x"></i></button></div>
+    <form id="new-form">
+      <div class="modal-body" style="display:grid;gap:14px">
+        <div><label class="label" for="n-role">Rôle</label>
+          <select class="select" id="n-role"><option value="urgentiste">Opérateur d'urgence (régulation)</option><option value="controleur">Contrôleur (autorité de contrôle des Ordres)</option><option value="admin">Administrateur</option></select></div>
+        <div><label class="label" for="n-nom">Nom complet</label><input class="input" id="n-nom" maxlength="120" required></div>
+        <div><label class="label" for="n-email">E-mail</label><input class="input" id="n-email" type="email" maxlength="160" required></div>
+        <div><label class="label" for="n-tel">Téléphone <span id="n-tel-req">(obligatoire)</span></label><input class="input" id="n-tel" type="tel" placeholder="+243 81 234 5678"></div>
+        <p class="muted" style="font-size:12.5px;margin:0">Un mot de passe temporaire est généré : la personne le remplace à sa première connexion. Les médecins s'inscrivent eux-mêmes et passent par la vérification de l'Ordre.</p>
+      </div>
+      <div class="modal-foot"><button class="btn btn-ghost" type="button" data-close>Annuler</button><button class="btn btn-primary" type="submit">Créer le compte</button></div>
+    </form>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="secret-modal" role="dialog" aria-modal="true" aria-labelledby="secret-title">
+  <div class="modal">
+    <div class="modal-head"><h3 id="secret-title">Mot de passe temporaire</h3></div>
+    <div class="modal-body" style="display:grid;gap:14px">
+      <p id="secret-for" style="margin:0"></p>
+      <div class="secret-box" id="secret-val"></div>
+      <div class="notice notice-warn"><i data-icon="alert"></i><div><strong>Affiché une seule fois.</strong><span> Transmettez-le de vive voix ou par SMS, jamais par e-mail. Il devra être changé à la première connexion.</span></div></div>
+    </div>
+    <div class="modal-foot"><button class="btn btn-secondary" type="button" id="secret-copy"><i data-icon="clipboard" data-cls="ico-sm"></i> Copier</button><button class="btn btn-primary" type="button" data-close>J'ai transmis le mot de passe</button></div>
+  </div>
+</div>
+
+<script src="config.js?v=4.4.2"></script>
+<script src="api.js?v=4.4.2"></script>
+<script src="sidebar.js?v=4.4.2"></script>
+<script>
+const user = buildSidebar('utilisateurs.html', 'Utilisateurs');
+const $ = id => document.getElementById(id);
+const STATUTS = { actif: ['badge-green', 'Actif'], suspendu: ['badge-gray', 'Suspendu'], en_attente: ['badge-amber', 'En attente'], refuse: ['badge-red', 'Refusé'] };
+const ROLES = [['tous', 'Tous'], ['patient', 'Patients'], ['medecin', 'Médecins'], ['pharmacien', 'Pharmaciens'], ['urgentiste', 'Opérateurs d\'urgence'], ['controleur', 'Contrôleurs'], ['admin', 'Administrateurs']];
+const ROLE_ICON = { patient: 'user', medecin: 'stethoscope', urgentiste: 'headset', admin: 'shield-check', pharmacien: 'pill', controleur: 'landmark' };
+let role = 'tous', comptes = [], compteurs = {}, selection = Number(new URLSearchParams(location.search).get('id')) || null, minuteur = null;
+
+function quand(iso) { return iso ? new Date(iso).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }) : '—'; }
+
+function renderRoles() {
+  const total = Object.values(compteurs).reduce((a, b) => a + b, 0);
+  $('roles').innerHTML = ROLES.map(([k, l]) =>
+    `<button class="chip ${k === role ? 'active' : ''}" type="button" data-r="${k}">${l} <span class="count">${k === 'tous' ? total : compteurs[k] ?? 0}</span></button>`).join('');
+}
+
+async function load() {
+  const p = new URLSearchParams({ role, statut: $('statut').value, q: $('q').value.trim() });
+  try {
+    const r = await DX_API.get('/admin/utilisateurs?' + p);
+    comptes = r.utilisateurs; compteurs = r.compteurs;
+    renderRoles(); renderQueue();
+    if (selection) showDetail(selection);
+  } catch (e) { $('queue').innerHTML = `<p class="empty-state">${esc(e.message)}</p>`; }
+}
+
+function renderQueue() {
+  if (!comptes.length) { $('queue').innerHTML = '<p class="empty-state">Aucun compte ne correspond.</p>'; return; }
+  $('queue').innerHTML = comptes.map(u => {
+    const [cls, lbl] = STATUTS[u.statut] || ['badge-gray', u.statut];
+    return `<button type="button" class="queue-item ${u.id === selection ? 'selected' : ''}" data-id="${u.id}">
+      <span class="avatar">${esc(initials(u.nom))}</span>
+      <span class="who"><strong>${esc(u.nom)}</strong><small>${esc(u.email)}</small><small>${ROLE_LABEL[u.role] || u.role}${u.enGarde ? ' · en garde' : ''}</small></span>
+      <span class="badge ${cls}">${lbl}</span>
+    </button>`;
+  }).join('');
+}
+
+function showDetail(id) {
+  selection = id;
+  history.replaceState(null, '', 'utilisateurs.html?id=' + id);
+  document.querySelectorAll('.queue-item').forEach(b => b.classList.toggle('selected', Number(b.dataset.id) === id));
+  const u = comptes.find(c => c.id === id);
+  if (!u) { $('detail').innerHTML = '<div class="empty"><h3>Compte hors de la liste</h3><p>Modifiez les filtres pour le retrouver.</p></div>'; return; }
+  const [cls, lbl] = STATUTS[u.statut] || ['badge-gray', u.statut];
+  const moi = u.id === user.id;
+  const medecin = u.role === 'medecin';
+  $('detail').innerHTML = `
+    <div class="card-head"><div style="display:flex;gap:12px;align-items:center"><span class="tile-ico tone-blue">${icon(ROLE_ICON[u.role] || 'user')}</span>
+      <div><h2>${esc(u.nom)}</h2><p>${ROLE_LABEL[u.role] || u.role}${moi ? ' · vous' : ''}</p></div></div><span class="badge ${cls}">${lbl}</span></div>
+    <div class="card-body" style="display:grid;gap:16px">
+      <dl class="kv">
+        <dt>E-mail</dt><dd>${esc(u.email)}</dd>
+        <dt>Téléphone</dt><dd>${u.telephone ? `<a class="text-link" href="tel:${esc(u.telephone)}">${esc(u.telephone)}</a>` : '—'}</dd>
+        ${u.numeroOrdre ? `<dt>N° d'Ordre</dt><dd class="mono">${esc(u.numeroOrdre)}</dd>` : ''}
+        <dt>Créé le</dt><dd>${quand(u.creeLe)}</dd>
+        <dt>Dernière connexion</dt><dd>${quand(u.derniereConnexion)}</dd>
+        ${u.role === 'urgentiste' ? `<dt>Garde</dt><dd>${u.enGarde ? 'En garde' : 'Hors garde'}</dd>` : ''}
+        ${u.role === 'patient' ? `<dt>Données de santé</dt><dd>${u.consentementSante ? 'Accord donné le ' + quand(u.consentementSante) : 'Pas d\'accord'}</dd>` : ''}
+        <dt>Conditions d'utilisation</dt><dd>${u.cguAccepteesLe ? 'Acceptées le ' + quand(u.cguAccepteesLe) : '—'}</dd>
+        ${u.doitChangerMotDePasse ? '<dt>Mot de passe</dt><dd>Temporaire, pas encore changé</dd>' : ''}
+        ${u.motif && u.statut !== 'actif' ? `<dt>Motif</dt><dd>${esc(u.motif)}</dd>` : ''}
+      </dl>
+      ${medecin ? `<div class="notice notice-info">${icon('info')}<div><span>Les décisions sur un compte médecin (validation, suspension) se prennent dans <a class="text-link" href="comptes.html?id=${u.id}">Comptes médecins</a>, avec le numéro d'Ordre.</span></div></div>` : ''}
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        ${!moi ? `<button class="btn btn-secondary" type="button" id="reset">${icon('key', 'ico-sm')} Mot de passe temporaire</button>` : '<a class="btn btn-secondary" href="compte.html">Changer mon mot de passe</a>'}
+        ${!moi && !medecin && u.statut === 'actif' ? `<button class="btn btn-danger" type="button" id="suspend">${icon('pause', 'ico-sm')} Suspendre</button>` : ''}
+        ${!moi && !medecin && u.statut === 'suspendu' ? `<button class="btn btn-primary" type="button" id="reactivate">${icon('check', 'ico-sm')} Réactiver</button>` : ''}
+        <a class="btn btn-ghost" href="journal.html?cibleType=compte&cibleId=${u.id}">${icon('list', 'ico-sm')} Journal</a>
+      </div>
+      <div id="suspend-form" hidden>
+        <label class="label" for="motif">Motif de la suspension</label>
+        <div style="display:flex;gap:8px"><input class="input" id="motif" maxlength="500" placeholder="Ex. Fin de contrat"><button class="btn btn-danger" type="button" id="suspend-ok">Confirmer</button></div>
+        <p class="muted" style="font-size:12.5px;margin-top:6px">La personne est déconnectée de tous ses appareils et ne peut plus se connecter.</p>
+      </div>
+    </div>`;
+  $('reset')?.addEventListener('click', async () => {
+    try { const r = await DX_API.post(`/admin/utilisateurs/${id}/reinitialisation`); montrerSecret(r); load(); }
+    catch (e) { toast(e.message, 'alert'); }
+  });
+  $('suspend')?.addEventListener('click', () => { $('suspend-form').hidden = false; $('motif').focus(); });
+  $('suspend-ok')?.addEventListener('click', async () => {
+    try { await DX_API.post(`/admin/utilisateurs/${id}/suspension`, { motif: $('motif').value }); toast('Compte suspendu.'); load(); }
+    catch (e) { toast(e.message, 'alert'); }
+  });
+  $('reactivate')?.addEventListener('click', async () => {
+    try { await DX_API.post(`/admin/utilisateurs/${id}/reactivation`); toast('Compte réactivé.'); load(); }
+    catch (e) { toast(e.message, 'alert'); }
+  });
+}
+
+function ouvrir(id) { $(id).classList.add('show'); hydrateIcons(); }
+function fermer(m) { m.classList.remove('show'); }
+document.querySelectorAll('.modal-backdrop').forEach(m => m.addEventListener('click', e => {
+  if (e.target === m || e.target.closest('[data-close]')) { fermer(m); if (m.id === 'secret-modal') $('secret-val').textContent = ''; }
+}));
+function montrerSecret(r) {
+  $('secret-for').innerHTML = `Pour <b>${esc(r.utilisateur.nom)}</b> (${esc(r.utilisateur.email)}) :`;
+  $('secret-val').textContent = r.motDePasseTemporaire;
+  ouvrir('secret-modal');
+}
+$('secret-copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('secret-val').textContent); toast('Copié.'); } catch { toast('Copie impossible : sélectionnez le texte.', 'alert'); }
+});
+$('new-btn').addEventListener('click', () => { $('new-form').reset(); $('n-tel-req').hidden = false; ouvrir('new-modal'); $('n-nom').focus(); });
+$('n-role').addEventListener('change', () => { $('n-tel-req').hidden = $('n-role').value !== 'urgentiste'; });
+$('new-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const btn = e.submitter; btn.disabled = true;
+  try {
+    const r = await DX_API.post('/admin/utilisateurs', { role: $('n-role').value, nom: $('n-nom').value, email: $('n-email').value, telephone: $('n-tel').value });
+    fermer($('new-modal'));
+    selection = r.utilisateur.id;
+    montrerSecret(r);
+    load();
+  } catch (err) { toast(err.message, 'alert'); }
+  finally { btn.disabled = false; }
+});
+
+$('roles').addEventListener('click', e => { const b = e.target.closest('[data-r]'); if (b) { role = b.dataset.r; load(); } });
+$('statut').addEventListener('change', load);
+$('q').addEventListener('input', () => { clearTimeout(minuteur); minuteur = setTimeout(load, 250); });
+$('queue').addEventListener('click', e => { const b = e.target.closest('[data-id]'); if (b) showDetail(Number(b.dataset.id)); });
+if (user) load();
+</script>
+</body>
+</html>

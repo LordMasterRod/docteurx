@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#0b2545">
+<title>Mon compte · Docteur X</title>
+<link rel="icon" type="image/png" href="img/favicon.png">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="stylesheet" href="styles.css?v=4.4.2">
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar" id="sidebar"></aside>
+  <div class="main">
+    <main class="page">
+      <div class="page-head">
+        <div>
+          <p class="eyebrow">Paramètres</p>
+          <h1>Mon compte</h1>
+          <p>Vos coordonnées, votre mot de passe et vos choix sur vos données.</p>
+        </div>
+      </div>
+
+      <div class="notice notice-warn" id="must-change" hidden style="margin-bottom:16px">
+        <i data-icon="key"></i>
+        <div><strong>Choisissez votre mot de passe</strong><span> Vous êtes connecté avec un mot de passe temporaire remis par l'administration. Remplacez-le pour accéder au reste de la plateforme.</span></div>
+      </div>
+
+      <div class="grid-2-eq">
+        <section class="card" aria-labelledby="pw-title">
+          <div class="card-head"><h2 id="pw-title">Mot de passe</h2></div>
+          <form class="card-body" id="pw-form" style="display:grid;gap:14px">
+            <div>
+              <label class="label" for="pw-actuel">Mot de passe actuel</label>
+              <div class="input-wrap"><input class="input" type="password" id="pw-actuel" autocomplete="current-password" required>
+                <button type="button" class="pw-toggle" onclick="togglePw(this)" aria-label="Afficher le mot de passe"><i data-icon="eye"></i></button></div>
+            </div>
+            <div>
+              <label class="label" for="pw-nouveau">Nouveau mot de passe (8 caractères au moins)</label>
+              <div class="input-wrap"><input class="input" type="password" id="pw-nouveau" autocomplete="new-password" minlength="8" required>
+                <button type="button" class="pw-toggle" onclick="togglePw(this)" aria-label="Afficher le mot de passe"><i data-icon="eye"></i></button></div>
+            </div>
+            <div>
+              <label class="label" for="pw-confirm">Confirmez le nouveau mot de passe</label>
+              <input class="input" type="password" id="pw-confirm" autocomplete="new-password" minlength="8" required>
+            </div>
+            <p class="muted" style="font-size:12.5px;margin:0">Vos autres appareils seront déconnectés.</p>
+            <button class="btn btn-primary" type="submit"><i data-icon="key" data-cls="ico-sm"></i> Changer le mot de passe</button>
+          </form>
+        </section>
+
+        <section class="card" aria-labelledby="info-title">
+          <div class="card-head"><h2 id="info-title">Coordonnées</h2><span class="badge badge-gray" id="role-badge"></span></div>
+          <form class="card-body" id="info-form" style="display:grid;gap:14px">
+            <div><label class="label" for="nom">Nom complet</label><input class="input" id="nom" maxlength="120" required></div>
+            <div><label class="label" for="email">E-mail</label><input class="input" id="email" disabled>
+              <p class="muted" style="font-size:12px;margin-top:6px">Pour changer d'adresse, contactez l'administration.</p></div>
+            <div><label class="label" for="tel">Téléphone</label><input class="input" id="tel" type="tel" placeholder="+243 81 234 5678"></div>
+            <div class="patient-only" hidden><label class="label" for="naissance">Date de naissance</label><input class="input" id="naissance" type="date"></div>
+            <div class="patient-only" hidden><label class="label" for="sexe">Sexe</label><select class="select" id="sexe"><option value="">Non renseigné</option><option value="F">Féminin</option><option value="M">Masculin</option></select></div>
+            <button class="btn btn-secondary" type="submit">Enregistrer</button>
+          </form>
+        </section>
+      </div>
+
+      <section class="card mt-24" id="consent-card" hidden aria-labelledby="consent-title">
+        <div class="card-head"><h2 id="consent-title">Données de santé</h2><span class="badge" id="consent-badge"></span></div>
+        <div class="card-body" style="display:grid;gap:12px">
+          <p id="consent-text" style="margin:0;font-size:14px"></p>
+          <div style="display:flex;gap:10px;flex-wrap:wrap">
+            <button class="btn btn-secondary" type="button" id="consent-toggle"></button>
+            <a class="btn btn-ghost" href="confidentialite.html" target="_blank" rel="noopener">Politique de confidentialité</a>
+          </div>
+        </div>
+      </section>
+
+      <p class="muted mt-24" style="font-size:12.5px">
+        <a class="text-link" href="cgu.html" target="_blank" rel="noopener">Conditions d'utilisation</a> ·
+        <a class="text-link" href="confidentialite.html" target="_blank" rel="noopener">Politique de confidentialité</a>
+      </p>
+    </main>
+  </div>
+</div>
+<script src="config.js?v=4.4.2"></script>
+<script src="api.js?v=4.4.2"></script>
+<script src="sidebar.js?v=4.4.2"></script>
+<script>
+const user = buildSidebar('compte.html', 'Mon compte');
+const $ = id => document.getElementById(id);
+let moi = null;
+
+function afficher(u) {
+  moi = u;
+  $('must-change').hidden = !u.doitChangerMotDePasse;
+  $('nom').value = u.nom;
+  $('email').value = u.email;
+  $('tel').value = u.telephone || '';
+  document.querySelectorAll('.patient-only').forEach(x => { x.hidden = u.role !== 'patient'; });
+  if (u.role === 'patient') { $('naissance').value = u.dateNaissance || ''; $('sexe').value = u.sexe || ''; $('naissance').max = new Date().toISOString().slice(0, 10); }
+  $('role-badge').textContent = ROLE_LABEL[u.role] || u.role;
+  if (u.role === 'patient') {
+    $('consent-card').hidden = false;
+    const date = u.consentementSante && new Date(u.consentementSante).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+    $('consent-badge').className = 'badge ' + (date ? 'badge-green' : 'badge-gray');
+    $('consent-badge').textContent = date ? 'Accord donné' : 'Pas d\'accord';
+    $('consent-text').textContent = date
+      ? `Vous avez accepté le ${date} (version ${u.consentementVersion}) que vos réponses au pré-diagnostic soient traitées pour préparer vos ordonnances. Si vous retirez votre accord, vous ne pourrez plus envoyer de pré-diagnostic ; vos dossiers existants restent consultables par vos médecins.`
+      : 'Vous n\'avez pas donné votre accord au traitement de vos données de santé : il vous sera demandé avant votre prochain pré-diagnostic.';
+    $('consent-toggle').textContent = date ? 'Retirer mon accord' : 'Donner mon accord';
+  }
+}
+
+async function charger() {
+  try { afficher(await DX_API.get('/auth/moi')); } catch (e) { toast(e.message, 'alert'); }
+}
+
+$('pw-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const actuel = $('pw-actuel').value, nouveau = $('pw-nouveau').value;
+  if (nouveau.length < 8) return toast('Le mot de passe doit contenir au moins 8 caractères.', 'alert');
+  if (nouveau !== $('pw-confirm').value) return toast('Les deux mots de passe ne correspondent pas.', 'alert');
+  const btn = e.submitter; btn.disabled = true;
+  try {
+    const u = await DX_API.post('/auth/mot-de-passe', { actuel, nouveau });
+    const avant = moi?.doitChangerMotDePasse;
+    DX_API.saveFrom(u);
+    e.target.reset();
+    toast('Mot de passe changé.');
+    afficher(u);
+    if (avant) setTimeout(() => { window.location.href = homeFor(getUser()); }, 900);
+  } catch (err) { toast(err.message, 'alert'); }
+  finally { btn.disabled = false; }
+});
+
+$('info-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const btn = e.submitter; btn.disabled = true;
+  try {
+    const corps = { nom: $('nom').value, telephone: $('tel').value };
+    if (getUser()?.role === 'patient') { if ($('naissance').value) corps.dateNaissance = $('naissance').value; if ($('sexe').value) corps.sexe = $('sexe').value; }
+    const u = await DX_API.put('/compte', corps);
+    renderSidebar(DX_API.saveFrom(u), 'compte.html');
+    afficher(u);
+    toast('Coordonnées enregistrées.');
+  } catch (err) { toast(err.message, 'alert'); }
+  finally { btn.disabled = false; }
+});
+
+$('consent-toggle').addEventListener('click', async () => {
+  try {
+    const u = moi.consentementSante ? await DX_API.del('/compte/consentement') : await DX_API.post('/compte/consentement');
+    DX_API.saveFrom(u);
+    afficher(u);
+    toast(u.consentementSante ? 'Accord enregistré.' : 'Accord retiré.');
+  } catch (err) { toast(err.message, 'alert'); }
+});
+
+if (new URLSearchParams(location.search).get('changer')) setTimeout(() => $('pw-actuel').focus(), 100);
+if (user) charger();
+</script>
+</body>
+</html>

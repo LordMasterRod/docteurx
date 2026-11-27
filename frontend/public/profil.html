@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#0b2545">
+<title>Mon profil · Docteur X</title>
+<link rel="icon" type="image/png" href="img/favicon.png">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="stylesheet" href="styles.css?v=4.4.2">
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar" id="sidebar"></aside>
+  <div class="main">
+    <main class="page">
+      <div class="page-head">
+        <div>
+          <p class="eyebrow">Espace médecin</p>
+          <h1>Mon profil professionnel</h1>
+          <p>Ces informations sont présentées aux patients avant qu'ils vous écrivent.</p>
+        </div>
+        <span class="badge" id="statut-badge"></span>
+      </div>
+
+      <div class="grid-2">
+        <form class="card" id="form" novalidate>
+          <div class="card-head"><div><h2>Informations professionnelles</h2><p>Enregistrées dès que vous cliquez sur « Enregistrer ».</p></div></div>
+          <div class="card-body">
+            <div class="form-grid">
+              <div class="field">
+                <label class="label" for="ordre">Numéro d'inscription à l'Ordre</label>
+                <input class="input mono" id="ordre" autocomplete="off" maxlength="40" required>
+                <p class="hint-text" id="ordre-hint">Le modifier relance la vérification par l'administration.</p>
+              </div>
+              <div class="field">
+                <label class="label" for="tel">Téléphone professionnel</label>
+                <input class="input" id="tel" type="tel" autocomplete="tel" placeholder="+243 81 234 5678" required>
+              </div>
+              <div class="field">
+                <label class="label" for="spec">Spécialité</label>
+                <select class="select" id="spec"></select>
+              </div>
+              <div class="field">
+                <label class="label" for="exp">Années d'expérience</label>
+                <input class="input" id="exp" type="number" min="0" max="60" inputmode="numeric">
+              </div>
+              <div class="field full">
+                <span class="label" id="langues-label">Langues de consultation</span>
+                <div class="tags" id="langues" role="group" aria-labelledby="langues-label"></div>
+                <input class="input" id="langue-autre" placeholder="Autre langue (ex. Portugais), puis Entrée" style="margin-top:10px;max-width:320px">
+              </div>
+              <div class="field full">
+                <label class="label" for="lieu">Lieu d'exercice</label>
+                <input class="input" id="lieu" maxlength="160" placeholder="Ex. Kinshasa, Gombe — Clinique Ngaliema">
+              </div>
+              <div class="field full">
+                <label class="label" for="bio">Présentation <small class="muted" id="bio-count"></small></label>
+                <textarea class="textarea" id="bio" maxlength="1500" rows="4" placeholder="Votre approche, les motifs que vous prenez en charge, vos horaires habituels…"></textarea>
+              </div>
+              <div class="field full">
+                <label class="label" for="parcours">Expériences professionnelles</label>
+                <textarea class="textarea" id="parcours" rows="4" placeholder="Une expérience par ligne&#10;Médecin généraliste, Centre de santé de Lemba (depuis 2018)"></textarea>
+                <p class="hint-text">Une ligne par poste, 12 au plus.</p>
+              </div>
+              <div class="field full">
+                <label class="label" for="formation">Diplômes et formations</label>
+                <textarea class="textarea" id="formation" rows="3" placeholder="Un diplôme par ligne&#10;Doctorat en médecine, Université de Kinshasa (2013)"></textarea>
+              </div>
+            </div>
+          </div>
+          <div class="modal-foot" style="justify-content:space-between">
+            <span class="muted" id="maj" style="font-size:12.5px"></span>
+            <button class="btn btn-primary" type="submit" id="save"><i data-icon="check" data-cls="ico-sm"></i> Enregistrer</button>
+          </div>
+        </form>
+
+        <div style="display:grid;gap:20px;align-content:start">
+          <section class="card">
+            <div class="card-head"><div><h2>Disponibilité</h2><p id="dispo-sub">Indique aux patients si vous répondez maintenant.</p></div></div>
+            <div class="card-body">
+              <div class="dispo-switch" id="dispo" role="group" aria-label="Disponibilité">
+                <button type="button" data-d="now"><span><span class="dot dot-now"></span> Disponible</span><small>Répond maintenant</small></button>
+                <button type="button" data-d="soon"><span><span class="dot dot-soon"></span> Bientôt</span><small>Dans quelques minutes</small></button>
+                <button type="button" data-d="off"><span><span class="dot dot-off"></span> Absent</span><small>Ne reçoit pas</small></button>
+              </div>
+              <div class="field" style="margin:14px 0 0">
+                <label class="label" for="attente">Message affiché</label>
+                <div style="display:flex;gap:8px">
+                  <input class="input" id="attente" maxlength="40" placeholder="Ex. Dans 15 min">
+                  <button class="btn btn-secondary" type="button" id="attente-save">Mettre à jour</button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-head"><div><h2>Vérification du compte</h2><p>Contrôle du numéro d'Ordre par l'administration.</p></div></div>
+            <div class="card-body">
+              <dl class="kv" id="statut-kv"></dl>
+              <div id="statut-action" style="margin-top:14px"></div>
+            </div>
+          </section>
+
+          <section class="card profile-preview">
+            <div class="card-head"><div><h2>Aperçu côté patient</h2><p>Votre fiche dans la liste des médecins.</p></div></div>
+            <div class="card-body" id="preview"></div>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+<script src="config.js?v=4.4.2"></script>
+<script src="api.js?v=4.4.2"></script>
+<script src="sidebar.js?v=4.4.2"></script>
+<script>
+const user = buildSidebar('profil.html', 'Mon profil');
+const LANGUES = ['Français', 'Lingala', 'Swahili', 'Kikongo', 'Tshiluba', 'Anglais'];
+const STATUTS = {
+  actif: ['badge-green', 'Compte vérifié'], en_attente: ['badge-amber', 'Vérification en cours'],
+  refuse: ['badge-red', 'Demande refusée'], suspendu: ['badge-red', 'Compte suspendu'],
+};
+let profil = null;
+const $ = id => document.getElementById(id);
+const lignes = v => v.split('\n').map(s => s.trim()).filter(Boolean);
+
+function renderLangues(selection) {
+  const toutes = [...new Set([...LANGUES, ...selection])];
+  $('langues').innerHTML = toutes.map(l => `
+    <label class="tag-pick"><input type="checkbox" value="${esc(l)}" ${selection.includes(l) ? 'checked' : ''}> ${esc(l)}</label>`).join('');
+}
+function languesChoisies() { return [...$('langues').querySelectorAll('input:checked')].map(i => i.value); }
+
+function fill(p) {
+  profil = p;
+  $('ordre').value = p.numeroOrdre || '';
+  $('tel').value = p.telephone || '';
+  $('spec').innerHTML = p.specialites.map(s => `<option ${s === p.specialite ? 'selected' : ''}>${esc(s)}</option>`).join('');
+  $('exp').value = p.experience ?? 0;
+  renderLangues(p.langues.length ? p.langues : ['Français']);
+  $('lieu').value = p.lieuExercice || '';
+  $('bio').value = p.bio || '';
+  $('parcours').value = (p.parcours || []).join('\n');
+  $('formation').value = (p.formation || []).join('\n');
+  $('maj').textContent = p.majLe ? `Mis à jour ${ago(p.majLe)}` : 'Profil jamais mis à jour';
+  $('attente').value = p.attente || '';
+  countBio();
+  renderStatut(p);
+  renderDispo(p);
+  renderPreview();
+}
+
+function renderStatut(p) {
+  const [cls, lbl] = STATUTS[p.statut] || STATUTS.en_attente;
+  $('statut-badge').className = `badge ${cls}`;
+  $('statut-badge').textContent = lbl;
+  $('statut-kv').innerHTML = `
+    <dt>Numéro d'Ordre</dt><dd class="mono">${esc(p.numeroOrdre || 'Non renseigné')}</dd>
+    <dt>Statut</dt><dd>${esc(lbl)}</dd>
+    ${p.motif ? `<dt>Motif</dt><dd>${esc(p.motif)}</dd>` : ''}`;
+  const action = $('statut-action');
+  if (p.statut === 'refuse') {
+    action.innerHTML = `<p class="hint-text" style="margin:0 0 10px">Corrigez votre numéro d'Ordre ou vos informations, enregistrez, puis renvoyez la demande.</p>
+      <button class="btn btn-primary btn-sm" type="button" id="resoumettre">${icon('send', 'ico-sm')} Renvoyer ma demande</button>`;
+    $('resoumettre').onclick = async () => {
+      try { fill(await DX_API.post('/medecins/moi/soumission')); toast('Demande renvoyée à l\'administration.'); DX_NOTIF.syncStatus(); }
+      catch (e) { toast(e.message, 'alert'); }
+    };
+  } else if (p.statut === 'en_attente') {
+    action.innerHTML = `<div class="notice notice-warn">${icon('clock')}<div>Un administrateur compare votre numéro au tableau de l'Ordre. Vous recevrez une notification dès sa décision.</div></div>`;
+  } else if (p.statut === 'suspendu') {
+    action.innerHTML = `<div class="notice notice-danger">${icon('pause')}<div>Votre compte est suspendu : contactez l'administration pour le réactiver.</div></div>`;
+  } else {
+    action.innerHTML = `<span class="verified">${icon('shield-check')} Numéro d'Ordre vérifié : votre fiche est visible par les patients.</span>`;
+  }
+  $('ordre-hint').textContent = p.statut === 'actif'
+    ? 'Attention : le modifier suspend votre visibilité jusqu\'à une nouvelle vérification.'
+    : 'Vérifiez-le soigneusement : l\'administration le contrôle auprès de l\'Ordre.';
+}
+
+function renderDispo(p) {
+  const actif = p.statut === 'actif';
+  $('dispo').querySelectorAll('button').forEach(b => {
+    b.classList.toggle('active', b.dataset.d === p.disponibilite);
+    b.disabled = !actif;
+  });
+  $('attente').disabled = !actif;
+  $('attente-save').disabled = !actif;
+  $('dispo-sub').textContent = actif ? 'Indique aux patients si vous répondez maintenant.'
+    : 'Disponible après la vérification de votre compte.';
+}
+
+function renderPreview() {
+  const nom = user.name;
+  const langues = languesChoisies().join(', ') || 'Français';
+  const exp = Number($('exp').value) || 0;
+  const dispo = profil?.disponibilite || 'off';
+  const badge = { now: 'badge-green', soon: 'badge-amber', off: 'badge-gray' }[dispo];
+  const parcours = lignes($('parcours').value);
+  $('preview').innerHTML = `
+    <article class="card doc" style="margin:0">
+      <div class="doc-top">
+        <span class="avatar" style="background:#155eef14;color:#155eef;--dot:${{ now: 'var(--success)', soon: 'var(--warning)', off: 'var(--hint)' }[dispo]}">${esc(initials(nom))}</span>
+        <div class="grow">
+          <h3>${esc(nom)}</h3>
+          <div class="spec">${esc($('spec').value)}</div>
+          <span class="badge ${badge}" style="margin-top:8px">${esc($('attente').value || profil?.attente || '')}</span>
+        </div>
+      </div>
+      ${$('bio').value.trim() ? `<p class="muted" style="font-size:13px;line-height:1.55;margin:12px 0 0">${esc($('bio').value.trim().slice(0, 220))}${$('bio').value.trim().length > 220 ? '…' : ''}</p>` : ''}
+      <div class="doc-facts">
+        <div><small>Expérience</small><b>${exp} an${exp > 1 ? 's' : ''}</b></div>
+        <div><small>Langues</small><b>${esc(langues)}</b></div>
+        <div><small>Lieu</small><b>${esc($('lieu').value || '—')}</b></div>
+      </div>
+      ${parcours.length ? `<ul class="line-list" style="margin-top:12px">${parcours.slice(0, 2).map(l => `<li>${icon('briefcase')}${esc(l)}</li>`).join('')}</ul>` : ''}
+      ${profil?.statut === 'actif' ? `<div class="verified" style="margin-top:12px">${icon('shield-check')} N° d'Ordre ${esc(profil.numeroOrdre)} vérifié</div>` : ''}
+    </article>`;
+}
+
+function countBio() { $('bio-count').textContent = `· ${$('bio').value.length}/1500`; }
+
+$('form').addEventListener('input', e => { if (e.target.id === 'bio') countBio(); renderPreview(); });
+$('langue-autre').addEventListener('keydown', e => {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  const v = e.target.value.trim();
+  if (!v) return;
+  renderLangues([...languesChoisies(), v.charAt(0).toUpperCase() + v.slice(1)]);
+  e.target.value = '';
+  renderPreview();
+});
+
+$('form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const changementOrdre = profil && $('ordre').value.trim().toUpperCase() !== (profil.numeroOrdre || '');
+  const btn = $('save');
+  btn.disabled = true;
+  try {
+    const p = await DX_API.put('/medecins/moi', {
+      numeroOrdre: $('ordre').value, telephone: $('tel').value, specialite: $('spec').value,
+      experience: Number($('exp').value) || 0, langues: languesChoisies(), lieuExercice: $('lieu').value,
+      bio: $('bio').value, parcours: lignes($('parcours').value), formation: lignes($('formation').value),
+    });
+    fill(p);
+    toast(changementOrdre ? 'Profil enregistré. Nouveau numéro d\'Ordre envoyé en vérification.' : 'Profil enregistré.');
+    if (changementOrdre) DX_NOTIF.syncStatus();
+  } catch (err) { toast(err.message, 'alert'); }
+  finally { btn.disabled = false; }
+});
+
+async function setDispo(d, attente) {
+  try {
+    const p = await DX_API.put('/medecins/moi/disponibilite', { disponibilite: d, attente });
+    profil = p;
+    $('attente').value = p.attente;
+    renderDispo(p); renderPreview();
+    toast({ now: 'Vous apparaissez disponible.', soon: 'Vous apparaissez bientôt disponible.', off: 'Vous apparaissez absent.' }[d]);
+  } catch (e) { toast(e.message, 'alert'); }
+}
+$('dispo').addEventListener('click', e => {
+  const b = e.target.closest('[data-d]');
+  if (b && !b.disabled) setDispo(b.dataset.d, null);
+});
+$('attente-save').addEventListener('click', () => setDispo(profil.disponibilite, $('attente').value));
+
+async function load() {
+  try { fill(await DX_API.get('/medecins/moi')); }
+  catch (e) { toast(e.message, 'alert'); }
+}
+// Décision de l'administration reçue pendant que la page est ouverte
+window.addEventListener('dx:compte', load);
+if (user) load();
+</script>
+</body>
+</html>

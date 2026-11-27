@@ -1,0 +1,7 @@
+.git
+.github
+backend/target
+backend/data
+**/*.md
+docker-compose.yml
+render.yaml

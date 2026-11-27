@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="Docteur X — consultation, téléconsultation, pharmacie et urgences médicales, au même endroit.">
+<meta name="theme-color" content="#0b2545">
+<title>Docteur X · Votre santé, accessible partout</title>
+<link rel="icon" type="image/png" href="img/favicon.png">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="stylesheet" href="styles.css?v=4.4.2">
+</head>
+<body>
+<div class="auth auth-landing">
+
+  <!-- Panneau de marque -->
+  <aside class="auth-aside">
+    <div class="glow"></div>
+    <img class="aside-filigrane" src="img/filigrane-medecin.svg" alt="" aria-hidden="true">
+    <a href="index.html" class="aside-logo"><img src="img/logo-docteurx-clair.png" alt="Docteur X" width="179" height="72"></a>
+
+    <div class="aside-body">
+      <h1>La santé pour tous, grâce à <em>l'intelligence numérique.</em></h1>
+      <div class="feature-solo">
+        <span class="tile-ico"><i data-icon="stethoscope"></i></span>
+        <strong>Consultation par spécialité</strong>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Accueil -->
+  <main class="auth-main">
+    <div class="top-row">
+      <a href="index.html" class="mobile-brand"><img src="img/logo-docteurx.png" alt="Docteur X" height="40"></a>
+      <span></span>
+      <a href="#" class="btn btn-sm btn-ghost" style="color:var(--danger)" id="urg-link"><i data-icon="phone" data-cls="ico-sm"></i> Urgence</a>
+    </div>
+
+    <div class="auth-form">
+      <p class="eyebrow">Bienvenue</p>
+      <h2>Votre espace santé</h2>
+      <p class="lead">Connectez-vous pour consulter, suivre vos ordonnances et échanger avec un médecin.</p>
+
+      <div class="service-solo">
+        <span class="tile-ico tone-blue"><i data-icon="stethoscope"></i></span>
+        <strong>Consultation</strong>
+      </div>
+
+      <div class="landing-cta">
+        <a href="login.html" class="btn btn-primary btn-lg btn-block">Se connecter <i data-icon="arrow-right"></i></a>
+        <a href="register.html" class="btn btn-secondary btn-lg btn-block">Créer un compte gratuit</a>
+      </div>
+    </div>
+
+    <p class="auth-legal" id="legal"></p>
+  </main>
+</div>
+
+<script src="config.js?v=4.4.2"></script>
+<script src="api.js?v=4.4.2"></script>
+<script src="sidebar.js?v=4.4.2"></script>
+<script>
+  // Si une session existe déjà, on ouvre directement l'espace de l'utilisateur
+  const u = getUser();
+  if (u) window.location.replace(homeFor(u));
+
+  // Le numéro d'urgence reste accessible sans compte
+  const urg = document.getElementById('urg-link');
+  urg.href = DX_CONFIG.emergencyTel;
+  urg.title = 'Appeler ' + DX_CONFIG.emergencyDisplay;
+
+  document.getElementById('legal').innerHTML =
+    `Version ${DX_CONFIG.version} · © ${DX_CONFIG.year} ${DX_CONFIG.appName} · ` +
+    `<a class="text-link" href="cgu.html">Conditions d'utilisation</a> · <a class="text-link" href="confidentialite.html">Confidentialité</a>`;
+</script>
+</body>
+</html>

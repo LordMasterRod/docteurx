@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#0b2545">
+<title>Produits et catégories · Docteur X</title>
+<link rel="icon" type="image/png" href="img/favicon.png">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="stylesheet" href="styles.css?v=4.4.2">
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar" id="sidebar"></aside>
+  <div class="main">
+    <main class="page">
+      <div class="page-head">
+        <div>
+          <p class="eyebrow">Espace pharmacien</p>
+          <h1>Produits et catégories</h1>
+          <p>Ajoutez les produits que le catalogue commun ne contient pas (parapharmacie, hygiène, produits locaux) et rangez-les dans vos propres catégories. Les médicaments du catalogue commun se référencent depuis « Stock ».</p>
+        </div>
+        <button class="btn btn-primary" type="button" id="nouveau"><i data-icon="plus" data-cls="ico-sm"></i> Nouveau produit</button>
+      </div>
+
+      <div class="chips" id="tabs" role="tablist" style="margin-bottom:18px">
+        <button class="chip active" type="button" role="tab" data-tab="produits">Mes produits <span class="count" id="n-prod">0</span></button>
+        <button class="chip" type="button" role="tab" data-tab="categories">Catégories <span class="count" id="n-cat">0</span></button>
+      </div>
+
+      <section class="card" style="overflow:hidden" id="tab-produits" aria-label="Mes produits">
+        <div class="card-head" style="flex-wrap:wrap;gap:10px">
+          <div class="filters-row" style="margin:0">
+            <div class="search" style="width:min(260px,100%)"><i data-icon="search" data-cls="ico-sm"></i>
+              <input type="search" id="q" placeholder="Rechercher" style="height:38px;font-size:13.5px;padding-left:40px" aria-label="Rechercher un produit"></div>
+            <label class="check-line" style="align-items:center"><input type="checkbox" id="archives"> <span>Afficher les produits archivés</span></label>
+          </div>
+          <button class="btn btn-ghost btn-sm" type="button" id="imprimer"><i data-icon="printer" data-cls="ico-sm"></i> Imprimer</button>
+        </div>
+        <div class="table-wrap">
+          <table class="table">
+            <thead><tr><th>Produit</th><th>Catégorie</th><th class="num">Prix</th><th class="num">Stock</th><th class="num">Commandes</th><th>Statut</th><th></th></tr></thead>
+            <tbody id="rows"><tr><td colspan="7" class="empty-state">Chargement…</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="tab-categories" hidden aria-label="Catégories">
+        <form class="card card-pad" id="cat-form" style="display:grid;gap:12px;margin-bottom:18px">
+          <h2 style="margin:0;font-size:16px">Nouvelle catégorie</h2>
+          <div class="grid-2-eq">
+            <div><label class="label" for="c-nom">Nom</label><input class="input" id="c-nom" maxlength="60" required placeholder="ex. Bébé et maman"></div>
+            <div><label class="label" for="c-desc">Description (facultatif)</label><input class="input" id="c-desc" maxlength="200"></div>
+          </div>
+          <div><button class="btn btn-primary" type="submit">Créer la catégorie</button></div>
+        </form>
+        <h2 style="font-size:15px;margin:0 0 10px">Vos catégories</h2>
+        <div class="cat-list" id="cats-propres"></div>
+        <h2 style="font-size:15px;margin:22px 0 10px">Catalogue commun <small class="muted" style="font-weight:400">(lecture seule, utilisables pour vos produits)</small></h2>
+        <div class="chips" id="cats-communes"></div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="p-modal" role="dialog" aria-modal="true" aria-labelledby="p-title">
+  <div class="modal" style="max-width:620px;max-height:92vh;display:flex;flex-direction:column">
+    <div class="modal-head"><h3 id="p-title">Nouveau produit</h3><button class="icon-btn" type="button" data-close aria-label="Fermer"><i data-icon="x"></i></button></div>
+    <form id="p-form" style="display:flex;flex-direction:column;min-height:0">
+      <div class="modal-body" style="display:grid;gap:14px;overflow:auto">
+        <div><label class="label" for="p-nom">Nom du produit</label><input class="input" id="p-nom" maxlength="120" required placeholder="ex. Savon antiseptique 125 g"></div>
+        <div class="grid-2-eq">
+          <div><label class="label" for="p-cat">Catégorie</label><select class="select" id="p-cat" required></select></div>
+          <div><label class="label" for="p-forme">Présentation</label><input class="input" id="p-forme" maxlength="100" placeholder="ex. Boîte de 20, flacon 250 ml"></div>
+          <div><label class="label" for="p-prix">Prix (FC)</label><input class="input" id="p-prix" type="number" min="50" step="50" required></div>
+          <div id="p-stock-wrap"><label class="label" for="p-stock">Stock initial</label><input class="input" id="p-stock" type="number" min="0" step="1" value="0"></div>
+          <div><label class="label" for="p-delai">Délai si rupture</label><input class="input" id="p-delai" maxlength="60" placeholder="ex. 3 jours"></div>
+          <div><label class="label" for="p-import">Spécialité étrangère : délai (jours)</label><input class="input" id="p-import" type="number" min="0" max="120" step="1" placeholder="Vide si disponible au pays"></div>
+        </div>
+        <div><label class="label" for="p-desc">Description (vue par les patients)</label><textarea class="input" id="p-desc" maxlength="300" rows="2"></textarea></div>
+        <label class="check-line"><input type="checkbox" id="p-ord"> <span>Délivré uniquement sur ordonnance validée par un médecin</span></label>
+        <p class="hint" id="p-aide" style="margin:0" hidden>Le stock se modifie depuis « Stock » (entrées, sorties, inventaire), pour garder l'historique.</p>
+      </div>
+      <div class="modal-foot"><button class="btn btn-ghost" type="button" data-close>Annuler</button><button class="btn btn-primary" type="submit" id="p-ok">Créer le produit</button></div>
+    </form>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="c-modal" role="dialog" aria-modal="true" aria-labelledby="c-title">
+  <div class="modal" style="max-width:480px">
+    <div class="modal-head"><h3 id="c-title">Modifier la catégorie</h3><button class="icon-btn" type="button" data-close aria-label="Fermer"><i data-icon="x"></i></button></div>
+    <form id="c-edit">
+      <div class="modal-body" style="display:grid;gap:12px">
+        <div><label class="label" for="ce-nom">Nom</label><input class="input" id="ce-nom" maxlength="60" required></div>
+        <div><label class="label" for="ce-desc">Description</label><input class="input" id="ce-desc" maxlength="200"></div>
+        <p class="hint" style="margin:0">Renommer une catégorie déplace aussi ses produits.</p>
+      </div>
+      <div class="modal-foot"><button class="btn btn-ghost" type="button" data-close>Annuler</button><button class="btn btn-primary" type="submit">Enregistrer</button></div>
+    </form>
+  </div>
+</div>
+
+<script src="config.js?v=4.4.2"></script>
+<script src="api.js?v=4.4.2"></script>
+<script src="sidebar.js?v=4.4.2"></script>
+<script src="print.js?v=4.4.2"></script>
+<script>
+const user = buildSidebar('produits.html', 'Produits et catégories');
+const $ = id => document.getElementById(id);
+let produits = [], categories = [], edition = null, catEdition = null, officineNom = '';
+
+function ouvrir(id) { $(id).classList.add('show'); hydrateIcons(); }
+function fermer(id) { $(id).classList.remove('show'); }
+document.querySelectorAll('.modal-backdrop').forEach(m => m.addEventListener('click', e => {
+  if (e.target === m || e.target.closest('[data-close]')) fermer(m.id);
+}));
+
+function renderProduits() {
+  const q = $('q').value.trim().toLowerCase(), arch = $('archives').checked;
+  const l = produits.filter(p => (arch || !p.archive) && (!q || p.nom.toLowerCase().includes(q) || p.categorie.toLowerCase().includes(q)));
+  $('n-prod').textContent = produits.filter(p => !p.archive).length;
+  $('rows').innerHTML = l.map(p => `<tr data-id="${p.id}" class="${p.archive ? 'archive' : ''}">
+      <td><strong>${esc(p.nom)}</strong>${p.surOrdonnance ? ' <span class="badge badge-amber">Ordonnance</span>' : ''}<br>
+        <small class="muted">${esc(p.forme || '')}${p.description ? (p.forme ? ' · ' : '') + esc(p.description) : ''}</small></td>
+      <td>${esc(p.categorie)}</td>
+      <td class="num">${fc(p.prix)}</td>
+      <td class="num"><span class="stock-val ${p.stock === 0 ? 'zero' : p.stock < 5 ? 'low' : ''}">${p.stock}</span></td>
+      <td class="num">${p.ventes}</td>
+      <td>${p.archive ? '<span class="badge">Archivé</span>' : '<span class="badge badge-green">En vente</span>'}</td>
+      <td class="row-actions">${p.archive
+        ? '<button class="btn btn-secondary btn-sm" type="button" data-restaurer>Remettre en vente</button>'
+        : `<button class="btn btn-secondary btn-sm" type="button" data-edit>Modifier</button>
+           <button class="icon-btn" type="button" data-suppr title="Supprimer" aria-label="Supprimer ${esc(p.nom)}">${icon('trash', 'ico-sm')}</button>`}</td></tr>`).join('')
+    || `<tr><td colspan="7" class="empty-state">${produits.length ? 'Aucun produit pour cette recherche.' : 'Aucun produit pour le moment : créez le premier avec « Nouveau produit ».'}</td></tr>`;
+}
+
+function renderCategories() {
+  const propres = categories.filter(c => c.propre), communes = categories.filter(c => !c.propre);
+  $('n-cat').textContent = propres.length;
+  $('cats-propres').innerHTML = propres.map(c => `<div class="cat-item" data-id="${c.id}">
+      <span class="tile-ico tone-amber">${icon('tag', 'ico-sm')}</span>
+      <div class="grow"><strong>${esc(c.nom)}</strong><br><small>${c.produits} produit(s)${c.description ? ' · ' + esc(c.description) : ''}</small></div>
+      <button class="btn btn-ghost btn-sm" type="button" data-cedit>Modifier</button>
+      <button class="icon-btn" type="button" data-csuppr title="Supprimer" aria-label="Supprimer ${esc(c.nom)}">${icon('trash', 'ico-sm')}</button>
+    </div>`).join('') || '<p class="empty-state card">Aucune catégorie propre : créez-en une ci-dessus.</p>';
+  $('cats-communes').innerHTML = communes.map(c => `<span class="chip" style="cursor:default">${esc(c.nom)}${c.produits ? ` <span class="count">${c.produits}</span>` : ''}</span>`).join('');
+  const v = $('p-cat').value;
+  $('p-cat').innerHTML = '<option value="">Choisir…</option>'
+    + (propres.length ? `<optgroup label="Vos catégories">${propres.map(c => `<option>${esc(c.nom)}</option>`).join('')}</optgroup>` : '')
+    + `<optgroup label="Catalogue commun">${communes.map(c => `<option>${esc(c.nom)}</option>`).join('')}</optgroup>`;
+  $('p-cat').value = v;
+}
+
+async function load() {
+  try {
+    const [p, c, o] = await Promise.all([DX_API.get('/officine/produits'), DX_API.get('/officine/categories'), DX_API.get('/officine')]);
+    produits = p; categories = c; officineNom = o.nom;
+    renderCategories(); renderProduits();
+  } catch (e) { toast(e.message, 'alert'); }
+}
+
+/* ── Produits ── */
+function ouvrirProduit(p) {
+  edition = p || null;
+  $('p-form').reset();
+  $('p-title').textContent = p ? 'Modifier le produit' : 'Nouveau produit';
+  $('p-ok').textContent = p ? 'Enregistrer' : 'Créer le produit';
+  $('p-stock-wrap').hidden = !!p; $('p-aide').hidden = !p;
+  if (p) {
+    $('p-nom').value = p.nom; $('p-cat').value = p.categorie; $('p-forme').value = p.forme || '';
+    $('p-prix').value = p.prix; $('p-delai').value = p.delai || ''; $('p-import').value = p.importJours || ''; $('p-desc').value = p.description || ''; $('p-ord').checked = p.surOrdonnance;
+  }
+  ouvrir('p-modal');
+  setTimeout(() => $('p-nom').focus(), 50);
+}
+$('nouveau').addEventListener('click', () => ouvrirProduit(null));
+$('p-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const corps = { nom: $('p-nom').value, categorie: $('p-cat').value, forme: $('p-forme').value, prix: Number($('p-prix').value),
+    delai: $('p-delai').value, description: $('p-desc').value, surOrdonnance: $('p-ord').checked, importJours: Number($('p-import').value) || null };
+  if (!edition) corps.stock = Number($('p-stock').value) || 0;
+  $('p-ok').disabled = true;
+  try {
+    const r = edition ? await DX_API.put('/officine/produits/' + edition.id, corps) : await DX_API.post('/officine/produits', corps);
+    fermer('p-modal');
+    toast(edition ? `${r.nom} mis à jour.` : `${r.nom} créé et mis en vente.`);
+    await load();
+  } catch (err) { toast(err.message, 'alert'); }
+  finally { $('p-ok').disabled = false; }
+});
+$('rows').addEventListener('click', async e => {
+  const tr = e.target.closest('tr[data-id]');
+  if (!tr) return;
+  const p = produits.find(x => x.id === Number(tr.dataset.id));
+  if (e.target.closest('[data-edit]')) return ouvrirProduit(p);
+  if (e.target.closest('[data-restaurer]')) {
+    try { await DX_API.post(`/officine/produits/${p.id}/restauration`); toast(`${p.nom} est de nouveau en vente.`); load(); }
+    catch (err) { toast(err.message, 'alert'); }
+  }
+  if (e.target.closest('[data-suppr]')) {
+    const ok = await confirmer(`Supprimer ${p.nom} ?`, { danger: true, ok: 'Supprimer',
+      detail: p.ventes ? 'Ce produit a déjà été commandé : il sera archivé (retiré de la vente) et restera dans l\'historique.' : 'Le produit et son stock seront supprimés.' });
+    if (!ok) return;
+    try { const r = await DX_API.del('/officine/produits/' + p.id); toast(r.message); load(); }
+    catch (err) { toast(err.message, 'alert'); }
+  }
+});
+$('q').addEventListener('input', renderProduits);
+$('archives').addEventListener('change', renderProduits);
+
+/* ── Catégories ── */
+$('cat-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const b = e.submitter; b.disabled = true;
+  try {
+    const c = await DX_API.post('/officine/categories', { nom: $('c-nom').value, description: $('c-desc').value });
+    $('cat-form').reset(); toast(`Catégorie « ${c.nom} » créée.`); await load();
+  } catch (err) { toast(err.message, 'alert'); }
+  finally { b.disabled = false; }
+});
+$('cats-propres').addEventListener('click', async e => {
+  const it = e.target.closest('.cat-item');
+  if (!it) return;
+  const c = categories.find(x => x.id === Number(it.dataset.id));
+  if (e.target.closest('[data-cedit]')) {
+    catEdition = c; $('ce-nom').value = c.nom; $('ce-desc').value = c.description || ''; ouvrir('c-modal');
+  } else if (e.target.closest('[data-csuppr]')) {
+    if (!await confirmer(`Supprimer la catégorie « ${c.nom} » ?`, { danger: true, ok: 'Supprimer' })) return;
+    try { await DX_API.del('/officine/categories/' + c.id); toast('Catégorie supprimée.'); load(); }
+    catch (err) { toast(err.message, 'alert'); }
+  }
+});
+$('c-edit').addEventListener('submit', async e => {
+  e.preventDefault();
+  try {
+    await DX_API.put('/officine/categories/' + catEdition.id, { nom: $('ce-nom').value, description: $('ce-desc').value });
+    fermer('c-modal'); toast('Catégorie enregistrée.'); load();
+  } catch (err) { toast(err.message, 'alert'); }
+});
+
+$('tabs').addEventListener('click', e => {
+  const b = e.target.closest('[data-tab]');
+  if (!b) return;
+  $('tabs').querySelectorAll('[data-tab]').forEach(x => x.classList.toggle('active', x === b));
+  $('tab-produits').hidden = b.dataset.tab !== 'produits'; $('tab-categories').hidden = b.dataset.tab !== 'categories';
+});
+
+$('imprimer').addEventListener('click', () => {
+  const P = DX_PRINT, l = produits.filter(p => !p.archive);
+  P.imprimer({
+    titre: 'Produits de l\'officine', sousTitre: `${officineNom} · ${l.length} produit(s) en vente`, fichier: `Produits ${officineNom}`,
+    corps: P.tableau([{ titre: 'Produit' }, { titre: 'Catégorie' }, { titre: 'Présentation' }, { titre: 'Prix', num: true }, { titre: 'Stock', num: true }],
+      l.map(p => [p.nom + (p.surOrdonnance ? ' (ordonnance)' : ''), p.categorie, p.forme || '', P.fc(p.prix), p.stock])),
+  });
+});
+
+window.addEventListener('dx:compte', load);
+if (user) load();
+</script>
+</body>
+</html>

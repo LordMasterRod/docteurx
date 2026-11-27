@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 520" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <!-- Médecin souriant avec stéthoscope : illustration en filigrane (Docteur X) -->
+  <g stroke="#122e53" stroke-width="7">
+    <!-- Blouse -->
+    <path d="M40 520 C44 430 70 372 132 346 L170 330 L210 392 L250 330 L288 346 C350 372 376 430 380 520" fill="#122e53" fill-opacity=".05"/>
+    <!-- Revers de la blouse -->
+    <path d="M170 330 L190 440 L210 392 M250 330 L230 440 L210 392"/>
+    <path d="M132 346 L150 520 M288 346 L270 520" stroke-opacity=".55"/>
+    <!-- Poche et stylo -->
+    <path d="M286 420 h44 v40 h-44 z" stroke-opacity=".6"/>
+    <path d="M300 420 v-26" stroke-opacity=".6"/>
+    <!-- Cou -->
+    <path d="M182 290 v38 M238 290 v38"/>
+    <!-- Tête -->
+    <ellipse cx="210" cy="200" rx="78" ry="94" fill="#122e53" fill-opacity=".04"/>
+    <!-- Cheveux -->
+    <path d="M134 186 C132 128 166 100 212 100 C258 100 290 126 288 184 C276 158 252 146 226 142 C206 154 168 160 134 186 Z" fill="#122e53" fill-opacity=".10"/>
+    <!-- Oreilles -->
+    <path d="M132 196 c-14 -2 -18 30 2 36 M288 196 c14 -2 18 30 -2 36"/>
+    <!-- Yeux et sourire -->
+    <path d="M176 200 q10 -10 20 0 M224 200 q10 -10 20 0"/>
+    <path d="M182 244 q28 24 56 0"/>
+  </g>
+  <!-- Stéthoscope (couleur de la marque) -->
+  <g stroke="#ff9400" stroke-width="7">
+    <path d="M150 336 C132 380 136 430 168 452 C196 470 234 468 256 446"/>
+    <path d="M270 336 C290 372 290 404 278 424"/>
+    <circle cx="270" cy="436" r="16" fill="#ff9400" fill-opacity=".18"/>
+    <path d="M150 336 C146 318 152 306 162 300 M270 336 C274 318 268 306 258 300"/>
+  </g>
+  <!-- Croix médicale -->
+  <g stroke="#ff9400" stroke-width="7" stroke-opacity=".55">
+    <path d="M346 88 v44 M324 110 h44"/>
+  </g>
+</svg>

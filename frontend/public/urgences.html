@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#0b2545">
+<title>Urgences · Docteur X</title>
+<link rel="icon" type="image/png" href="img/favicon.png">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="stylesheet" href="styles.css?v=4.4.2">
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar" id="sidebar"></aside>
+  <div class="main">
+    <main class="page">
+      <div class="page-head">
+        <div>
+          <p class="eyebrow" style="color:var(--danger)">Régulation des urgences</p>
+          <h1>Alertes d'urgence</h1>
+          <p id="intro">Signalements envoyés par les patients. Le premier qui répond prend l'alerte en charge.</p>
+        </div>
+        <span class="badge badge-red" id="open-ct"></span>
+      </div>
+      <section class="card garde-card" id="garde" hidden aria-live="polite"></section>
+      <div class="chips" id="filters" style="margin-bottom:16px" role="group" aria-label="Filtrer les alertes">
+        <button class="chip active" type="button" data-f="actives">En cours</button>
+        <button class="chip" type="button" data-f="toutes">Historique</button>
+      </div>
+      <div class="split">
+        <section class="card" style="overflow:hidden" aria-label="Alertes"><div id="queue"><p class="empty-state">Chargement…</p></div></section>
+        <section class="card" id="detail" aria-live="polite"><div class="empty"><h3>Sélectionnez une alerte</h3><p>Coordonnées, position, ambulance et échanges avec le patient.</p></div></section>
+      </div>
+    </main>
+  </div>
+</div>
+<script src="config.js?v=4.4.2"></script>
+<script src="api.js?v=4.4.2"></script>
+<script src="sidebar.js?v=4.4.2"></script>
+<script src="print.js?v=4.4.2"></script>
+<script>
+const user = buildSidebar('urgences.html', user0Title());
+function user0Title() { const u = getUser(); return u && u.role === 'urgentiste' ? 'Régulation' : 'Urgences'; }
+let filtre = 'actives', alertes = [], selection = Number(new URLSearchParams(location.search).get('id')) || null;
+let garde = null, relais = 120;
+const $ = id => document.getElementById(id);
+const operateur = user && user.role === 'urgentiste';
+const ETAPES = {
+  engagee: ['badge-amber', 'Ambulance en route'], sur_place: ['badge-amber', 'Ambulance sur place'],
+  transport: ['badge-violet', 'Transport vers l\'hôpital'], arrivee: ['badge-green', 'Arrivée à destination'],
+  annulee: ['badge-gray', 'Ambulance annulée'],
+};
+
+DX_API.info().then(i => { if (i.relaisUrgenceSecondes) { relais = i.relaisUrgenceSecondes; renderGarde(); } });
+
+async function loadGarde() {
+  try { garde = await DX_API.get('/urgences/garde'); renderGarde(); } catch { /* non bloquant */ }
+}
+function delai() { return relais >= 60 ? Math.round(relais / 60) + ' min' : relais + ' s'; }
+function renderGarde() {
+  if (!garde) return;
+  const box = $('garde');
+  box.hidden = false;
+  const n = garde.operateursEnGarde;
+  if (operateur) {
+    $('intro').textContent = `En garde, vous recevez les alertes en premier. Sans prise en charge après ${delai()}, elles partent aussi aux médecins et aux administrateurs.`;
+    box.className = 'card garde-card ' + (garde.enGarde ? 'on' : 'off');
+    box.innerHTML = `
+      <span class="tile-ico ${garde.enGarde ? 'tone-green' : 'tone-amber'}">${icon('radio')}</span>
+      <div class="garde-text"><strong>${garde.enGarde ? 'Vous êtes en garde' : 'Vous êtes hors garde'}</strong>
+        <span>${garde.enGarde ? `Depuis ${new Date(garde.depuis).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })} · ` : ''}${n} opérateur${n > 1 ? 's' : ''} en garde en ce moment${!garde.enGarde ? ' · les nouvelles alertes ne vous sont pas envoyées' : ''}</span></div>
+      <button class="btn ${garde.enGarde ? 'btn-secondary' : 'btn-primary'}" type="button" id="garde-btn">${garde.enGarde ? 'Quitter la garde' : 'Prendre la garde'}</button>`;
+    $('garde-btn').addEventListener('click', basculerGarde);
+  } else {
+    $('intro').textContent = n
+      ? `Les opérateurs de régulation reçoivent les alertes en premier. Vous êtes alerté si une alerte reste sans prise en charge plus de ${delai()}.`
+      : 'Aucun opérateur de régulation n\'est en garde : vous recevez chaque nouvelle alerte immédiatement.';
+    box.className = 'card garde-card ' + (n ? 'on' : 'off');
+    box.innerHTML = `<span class="tile-ico ${n ? 'tone-green' : 'tone-red'}">${icon('headset')}</span>
+      <div class="garde-text"><strong>${n ? `${n} opérateur${n > 1 ? 's' : ''} de régulation en garde` : 'Aucun opérateur en garde'}</strong>
+      <span>${n ? 'Vous intervenez en renfort.' : 'L\'équipe médicale prend les alertes directement.'}</span></div>`;
+  }
+  hydrateIcons();
+}
+async function basculerGarde() {
+  const b = $('garde-btn'); b.disabled = true;
+  try {
+    garde = await DX_API.put('/urgences/garde', { enGarde: !garde.enGarde });
+    const u = getUser(); u.enGarde = garde.enGarde; DX_API.saveUser(u); renderSidebar(u, 'urgences.html'); DX_NOTIF.refresh();
+    toast(garde.enGarde ? 'Garde prise : les nouvelles alertes vous arrivent en premier.' : 'Garde terminée.');
+    renderGarde();
+  } catch (e) { toast(e.message, 'alert'); b.disabled = false; }
+}
+
+async function load() {
+  try {
+    alertes = await DX_API.get('/urgences?filtre=' + filtre);
+    const ouvertes = alertes.filter(a => a.statut === 'ouverte').length;
+    $('open-ct').textContent = ouvertes ? `${ouvertes} alerte${ouvertes > 1 ? 's' : ''} sans prise en charge` : 'Aucune alerte en attente';
+    $('open-ct').className = 'badge ' + (ouvertes ? 'badge-red' : 'badge-gray');
+    DX_NOTIF.refresh();
+    renderQueue();
+    if (selection) showDetail(selection, false);
+  } catch (e) { $('queue').innerHTML = `<p class="empty-state">${esc(e.message)}</p>`; }
+}
+
+function renderQueue() {
+  if (!alertes.length) {
+    $('queue').innerHTML = `<div class="empty-state notification-empty">${icon('check-circle')}<p>${filtre === 'actives' ? 'Aucune alerte en cours.' : 'Aucune alerte enregistrée.'}</p></div>`;
+    return;
+  }
+  $('queue').innerHTML = alertes.map(a => {
+    const [cls, lbl] = URGENCE_STATUTS[a.statut];
+    const amb = a.ambulance && a.statut !== 'cloturee' && ETAPES[a.ambulance.etape];
+    return `<button type="button" class="queue-item ${a.id === selection ? 'selected' : ''}" data-id="${a.id}">
+      <span class="tile-ico tone-red" style="width:40px;height:40px">${icon(a.ambulance ? 'ambulance' : 'siren', 'ico-sm')}</span>
+      <span class="who"><strong>${esc(a.situation)}</strong><small>${esc(a.patient)} · ${ago(a.creeLe)}</small>${a.prisEnChargePar ? `<small>Suivi par ${esc(a.prisEnChargePar)}</small>` : ''}${amb ? `<small>${amb[1]}</small>` : ''}</span>
+      <span class="badge ${cls}">${a.statut === 'ouverte' ? (a.relayeeLe ? 'Relayée' : 'Nouvelle') : lbl}</span>
+    </button>`;
+  }).join('');
+}
+
+function blocAmbulance(a) {
+  const amb = a.ambulance;
+  const fermee = a.statut === 'cloturee';
+  const etat = amb ? `<div class="amb-state">
+      <span class="badge ${ETAPES[amb.etape][0]}">${ETAPES[amb.etape][1]}</span>
+      <span>${esc(amb.service || '')}${amb.vehicule ? ' · ' + esc(amb.vehicule) : ''}${amb.telephone ? ` · <a class="text-link" href="tel:${esc(amb.telephone)}">${esc(amb.telephone)}</a>` : ''}</span>
+      ${amb.destination ? `<span class="muted">Destination : ${esc(amb.destination)}</span>` : ''}
+      <span class="muted">Mis à jour ${ago(amb.majLe)}</span></div>` : '';
+  if (fermee) return amb ? `<div class="amb-card">${etat}</div>` : '';
+  const etape = amb ? amb.etape : '';
+  let actions = '';
+  if (!amb || etape === 'annulee') actions = `
+    <form id="amb-form" class="amb-form">
+      <div class="notice notice-warn">${icon('alert')}<div><strong>Après confirmation du service d'ambulance uniquement.</strong><span>Le patient est prévenu dès l'enregistrement : n'engagez rien qui ne soit réellement en route.</span></div></div>
+      <div class="amb-grid">
+        <div><label class="label" for="amb-service">Service d'ambulance *</label><input class="input" id="amb-service" maxlength="120" required placeholder="Ex. SAMU Kinshasa, Croix-Rouge"></div>
+        <div><label class="label" for="amb-vehicule">Véhicule</label><input class="input" id="amb-vehicule" maxlength="80" placeholder="Ex. Ambulance 12"></div>
+        <div><label class="label" for="amb-tel">Téléphone de l'équipage</label><input class="input" id="amb-tel" type="tel" placeholder="+243 …"></div>
+      </div>
+      <button class="btn btn-danger" type="submit">${icon('ambulance', 'ico-sm')} Ambulance engagée</button>
+    </form>`;
+  else if (etape === 'engagee') actions = `<div class="amb-actions">
+      <button class="btn btn-primary" type="button" data-etape="sur_place">${icon('map-pin', 'ico-sm')} Arrivée sur place</button>
+      <input class="input" id="amb-note" maxlength="300" placeholder="Motif si annulation" aria-label="Motif de l'annulation" style="flex:1 1 200px">
+      <button class="btn btn-secondary" type="button" data-etape="annulee">Annuler l'envoi</button></div>`;
+  else if (etape === 'sur_place') actions = `<div class="amb-actions amb-dest">
+      <input class="input" id="amb-dest" maxlength="200" placeholder="Hôpital de destination" value="${esc(amb.destination || '')}" aria-label="Hôpital de destination">
+      <button class="btn btn-primary" type="button" data-etape="transport">${icon('hospital', 'ico-sm')} Départ vers l'hôpital</button>
+      <input class="input" id="amb-note" maxlength="300" placeholder="Motif si pas de transport" aria-label="Motif de l'annulation" style="flex:1 1 200px">
+      <button class="btn btn-secondary" type="button" data-etape="annulee">Pas de transport</button></div>`;
+  else if (etape === 'transport') actions = `<div class="amb-actions">
+      <button class="btn btn-primary" type="button" data-etape="arrivee">${icon('check', 'ico-sm')} Arrivée à destination</button></div>`;
+  return `<div class="amb-card"><div class="amb-head">${icon('ambulance', 'ico-sm')}<strong>Ambulance</strong></div>${etat}${actions}</div>`;
+}
+
+/** Fiche d'intervention imprimable : alerte, régulation, ambulance et échanges horodatés. */
+function imprimerFiche(d) {
+  const a = d.alerte, P = DX_PRINT, amb = a.ambulance;
+  P.imprimer({
+    titre: "Fiche d'intervention d'urgence", reference: 'Alerte n° ' + a.id, fichier: `Intervention urgence ${a.id}`,
+    sousTitre: `${a.situation} · ${URGENCE_STATUTS[a.statut]?.[1] || a.statut}`,
+    corps: P.champs([['Patient', a.patient], ['Téléphone', a.telephone], ['Adresse / repère', a.adresse],
+        ['Position GPS', a.latitude != null ? `${a.latitude.toFixed(5)}, ${a.longitude.toFixed(5)}` : 'Non partagée'],
+        ['Description', a.description], ['Origine', a.source === 'pre_diagnostic' ? 'Pré-diagnostic' : 'Bouton d\'urgence'],
+        ['Signalée le', P.date(a.creeLe)], ['Relayée à l\'équipe médicale', a.relayeeLe ? P.date(a.relayeeLe) : null],
+        ['Prise en charge par', a.prisEnChargePar], ['Issue', a.noteCloture]])
+      + (amb ? '<h2>Ambulance</h2>' + P.champs([['Étape', ETAPES[amb.etape]?.[1] || amb.etape], ['Service', amb.service], ['Véhicule', amb.vehicule],
+          ['Téléphone', amb.telephone], ['Destination', amb.destination], ['Mise à jour', P.date(amb.majLe)]]) : '')
+      + '<h2>Échanges</h2>' + P.tableau([{ titre: 'Heure' }, { titre: 'De' }, { titre: 'Message' }],
+          d.messages.map(m => [P.date(m.creeLe), m.systeme ? 'Docteur X' : m.expediteur, m.contenu]))
+      + `<div class="signature"><div>${P.e(user.nom)} · ${P.e(ROLE_LABEL[user.role] || '')}<br>Régulateur (signature)</div></div>`,
+  });
+}
+
+async function showDetail(id, scroll = true) {
+  selection = id;
+  document.querySelectorAll('.queue-item').forEach(b => b.classList.toggle('selected', Number(b.dataset.id) === id));
+  history.replaceState(null, '', 'urgences.html?id=' + id);
+  let d;
+  try { d = await DX_API.get('/urgences/' + id); } catch (e) { $('detail').innerHTML = `<p class="empty-state">${esc(e.message)}</p>`; return; }
+  const a = d.alerte;
+  const [cls, lbl] = URGENCE_STATUTS[a.statut];
+  const brouillon = $('u-inp')?.value || '';
+  const saisie = { service: $('amb-service')?.value, vehicule: $('amb-vehicule')?.value, tel: $('amb-tel')?.value, dest: $('amb-dest')?.value, note: $('close-note')?.value };
+  const carte = a.latitude != null ? `https://www.google.com/maps?q=${a.latitude},${a.longitude}` : null;
+  const ouverte = a.statut !== 'cloturee';
+  $('detail').innerHTML = `
+    <div class="card-head">
+      <div><h2>${esc(a.situation)}</h2><p>${esc(a.patient)} · signalée ${ago(a.creeLe)}${a.source === 'pre_diagnostic' ? ' · depuis le pré-diagnostic' : ''}${a.relayeeLe && a.statut === 'ouverte' ? ' · relayée à l\'équipe médicale' : ''}</p></div>
+      <span class="badge ${cls}">${lbl}</span>
+    </div>
+    <div class="card-body" style="display:grid;gap:16px">
+      <dl class="kv">
+        <dt>Téléphone</dt><dd><a class="text-link" href="tel:${esc(a.telephone)}">${esc(a.telephone)}</a></dd>
+        <dt>Adresse / repère</dt><dd>${esc(a.adresse || '—')}</dd>
+        <dt>Position</dt><dd>${carte ? `<a class="text-link" href="${carte}" target="_blank" rel="noopener">Ouvrir dans Google Maps</a> <span class="muted mono">(${a.latitude.toFixed(5)}, ${a.longitude.toFixed(5)})</span>` : 'Non partagée'}</dd>
+        ${a.description ? `<dt>Description</dt><dd>${esc(a.description)}</dd>` : ''}
+        ${a.prisEnChargePar ? `<dt>Suivi par</dt><dd>${esc(a.prisEnChargePar)}</dd>` : ''}
+        ${a.noteCloture ? `<dt>Clôture</dt><dd>${esc(a.noteCloture)}</dd>` : ''}
+      </dl>
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        ${ouverte ? `<button class="btn btn-danger" type="button" data-call="audio">${icon('phone', 'ico-sm')} Appel audio</button>
+        <button class="btn btn-secondary" type="button" data-call="video">${icon('video', 'ico-sm')} Appel vidéo</button>` : ''}
+        <a class="btn btn-secondary" href="tel:${esc(a.telephone)}">${icon('smartphone', 'ico-sm')} Téléphone</a>
+        ${a.statut === 'ouverte' ? `<button class="btn btn-primary" type="button" id="take">${icon('user-check', 'ico-sm')} Prendre en charge</button>` : ''}
+        ${ouverte ? `<button class="btn btn-secondary" type="button" id="close">${icon('check', 'ico-sm')} Clôturer</button>` : ''}
+        <button class="btn btn-ghost" type="button" id="imprimer">${icon('printer', 'ico-sm')} Fiche d'intervention</button>
+      </div>
+      <div id="close-form" hidden>
+        <label class="label" for="close-note">Issue de la prise en charge (envoyée au patient) *</label>
+        <div style="display:flex;gap:8px"><input class="input" id="close-note" maxlength="500" placeholder="Ex. Patient admis aux urgences de l'hôpital du Cinquantenaire."><button class="btn btn-primary" type="button" id="close-ok">Confirmer</button></div>
+      </div>
+      ${blocAmbulance(a)}
+      <div class="chat chat-embed" style="border:1px solid var(--border);border-radius:12px;height:360px">
+        <div class="chat-body" id="u-msgs"></div>
+        ${ouverte ? `<form class="chat-input" id="u-form"><input id="u-inp" placeholder="Écrire au patient…" autocomplete="off" aria-label="Message au patient"><button class="send send-danger" aria-label="Envoyer">${icon('send')}</button></form>` : ''}
+      </div>
+    </div>`;
+  renderUrgenceThread($('u-msgs'), d.messages, user.id);
+  if ($('u-inp')) { $('u-inp').value = brouillon; if (scroll && !saisie.service) $('u-inp').focus(); }
+  if ($('amb-service') && saisie.service) { $('amb-service').value = saisie.service; $('amb-vehicule').value = saisie.vehicule || ''; $('amb-tel').value = saisie.tel || ''; }
+  if ($('amb-dest') && saisie.dest) $('amb-dest').value = saisie.dest;
+  if (saisie.note) { $('close-form').hidden = false; $('close-note').value = saisie.note; }
+  $('detail').querySelectorAll('[data-call]').forEach(b => b.addEventListener('click', () => {
+    if (!window.DX_CALL) return toast('Appels indisponibles : rechargez la page.', 'alert');
+    DX_CALL.lancer({ alerteId: id }, b.dataset.call);
+  }));
+  $('imprimer').addEventListener('click', () => imprimerFiche(d));
+  $('take')?.addEventListener('click', () => act(`/urgences/${id}/prise-en-charge`, null, 'Alerte prise en charge : le patient est prévenu.'));
+  $('close')?.addEventListener('click', () => { $('close-form').hidden = false; $('close-note').focus(); });
+  $('close-ok')?.addEventListener('click', () => {
+    const note = $('close-note').value.trim();
+    if (!note) { toast('Indiquez l\'issue de la prise en charge.', 'alert'); $('close-note').focus(); return; }
+    act(`/urgences/${id}/cloture`, { note }, 'Alerte clôturée.');
+  });
+  $('amb-form')?.addEventListener('submit', e => {
+    e.preventDefault();
+    act(`/urgences/${id}/ambulance`, { etape: 'engagee', service: $('amb-service').value, vehicule: $('amb-vehicule').value, telephone: $('amb-tel').value },
+        'Ambulance enregistrée : le patient est prévenu.', () => { $('amb-service').value = ''; });
+  });
+  $('detail').querySelectorAll('[data-etape]').forEach(b => b.addEventListener('click', () => {
+    const etape = b.dataset.etape;
+    const note = etape === 'annulee' ? ($('amb-note')?.value.trim() || null) : null;
+    if (etape === 'annulee' && !note) { toast('Indiquez le motif de l\'annulation : il est envoyé au patient.', 'alert'); $('amb-note')?.focus(); return; }
+    act(`/urgences/${id}/ambulance`, { etape, destination: $('amb-dest')?.value, note }, 'Étape enregistrée : le patient est prévenu.');
+  }));
+  $('u-form')?.addEventListener('submit', async e => {
+    e.preventDefault();
+    const inp = $('u-inp');
+    const contenu = inp.value.trim();
+    if (!contenu) return;
+    inp.disabled = true;
+    try { await DX_API.post(`/urgences/${id}/messages`, { contenu }); inp.value = ''; await load(); }
+    catch (err) { toast(err.message, 'alert'); }
+    finally { if ($('u-inp')) { $('u-inp').disabled = false; $('u-inp').focus(); } }
+  });
+}
+
+async function act(path, body, ok, apres) {
+  try { await DX_API.post(path, body ?? {}); apres?.(); toast(ok); await load(); }
+  catch (e) { toast(e.message, 'alert'); load(); }
+}
+
+$('filters').addEventListener('click', e => {
+  const b = e.target.closest('[data-f]');
+  if (!b) return;
+  filtre = b.dataset.f;
+  $('filters').querySelectorAll('.chip').forEach(c => c.classList.toggle('active', c === b));
+  load();
+});
+$('queue').addEventListener('click', e => { const b = e.target.closest('[data-id]'); if (b) showDetail(Number(b.dataset.id)); });
+window.addEventListener('dx:urgence', load);
+window.addEventListener('dx:garde', loadGarde);
+window.addEventListener('dx:open', e => {
+  const id = Number(new URLSearchParams(e.detail.lien.split('?')[1] || '').get('id'));
+  if (id) { selection = id; load(); }
+});
+// Alerte déjà ouverte à l'écran : pas de toast en double
+window.dxHandlesNotification = n => (n.type.startsWith('URGENCE') || n.type === 'APPEL_URG') && n.referenceId === selection && !document.hidden;
+if (user) { load(); loadGarde(); }
+</script>
+</body>
+</html>

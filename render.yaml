@@ -1,0 +1,51 @@
+# Blueprint Render : un service Docker construit depuis le Dockerfile racine
+# (le backend Spring Boot sert l'API /api et les pages du frontend).
+services:
+  - type: web
+    name: docteurx
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/info
+    # Déploiement automatique seulement quand la CI GitHub (tests + image) est verte
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: DB_URL
+        value: jdbc:postgresql://dpg-dbs3la0ae00c73div42g-a:5432/doctx?sslmode=require
+      - key: DB_USER
+        value: doctx_user
+      - key: DB_PASSWORD
+        sync: false
+      # Données et comptes de démonstration (désactivez-les pour l'ouverture au public)
+      - key: DEMO_DATA
+        value: "true"
+      - key: DEMO_LOGIN
+        value: "true"
+      # Mot de passe du compte admin@docteurx.cd (12 caractères min.), à saisir dans Render
+      - key: ADMIN_PASSWORD
+        sync: false
+      # Appels audio/vidéo : serveur TURN (conseillé pour les réseaux mobiles), à saisir dans Render
+      - key: TURN_URLS
+        sync: false
+      - key: TURN_USERNAME
+        sync: false
+      - key: TURN_CREDENTIAL
+        sync: false
+      # Paiement Mobile Money : test (simulation), flexpay ou aucun (paiement à la remise)
+      - key: PAIEMENT_FOURNISSEUR
+        value: "test"
+      # FlexPay (PAIEMENT_FOURNISSEUR=flexpay) : adresse, code marchand et jeton fournis par FlexPay, à saisir dans Render
+      - key: FLEXPAY_URL
+        sync: false
+      - key: FLEXPAY_MERCHANT
+        sync: false
+      - key: FLEXPAY_TOKEN
+        sync: false
+      # Adresse publique de rappel, ex. https://docteurx.onrender.com/api/paiements/rappel
+      - key: PAIEMENT_URL_RAPPEL
+        sync: false
+      # Délai avant relais d'une alerte non prise en charge par un opérateur (secondes)
+      - key: URGENCE_RELAIS_SECONDES
+        value: "120"

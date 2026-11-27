@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#0b2545">
+<title>Tableau de bord · Docteur X</title>
+<link rel="icon" type="image/png" href="img/favicon.png">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="stylesheet" href="styles.css?v=4.4.2">
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar" id="sidebar"></aside>
+
+  <div class="main">
+    <main class="page">
+      <div class="page-head">
+        <div>
+          <p class="eyebrow">Administration</p>
+          <h1 id="greet">Tableau de bord</h1>
+          <p>Suivi global des patients et de l'activité de la plateforme.</p>
+        </div>
+        <div style="display:flex;gap:10px">
+          <button class="btn btn-secondary" onclick="exportCSV()"><i data-icon="download"></i> Exporter</button>
+          <button class="btn btn-primary" onclick="openModal()"><i data-icon="plus"></i> Nouveau rendez-vous</button>
+        </div>
+      </div>
+
+      <div id="priorites" style="display:grid;gap:10px;margin-bottom:20px" hidden></div>
+      <div class="stats" id="stats"></div>
+
+      <div class="grid-2 mt-24">
+        <section class="card">
+          <div class="card-head">
+            <div><h2>Consultations de la semaine</h2><p>Pré-diagnostics et téléconsultations</p></div>
+            <span class="badge badge-green no-dot" id="week-total">…</span>
+          </div>
+          <div class="card-body"><div class="bars" id="bars"></div></div>
+        </section>
+
+        <section class="card">
+          <div class="card-head"><div><h2>Actions rapides</h2><p>Communication avec les patients</p></div></div>
+          <div id="actions"></div>
+        </section>
+      </div>
+
+      <section class="card mt-24">
+        <div class="card-head">
+          <div><h2>Dossiers patients</h2><p>Patients suivis récemment</p></div>
+          <div class="search" style="width:min(260px,50%)">
+            <i data-icon="search" data-cls="ico-sm"></i>
+            <input type="search" id="q" placeholder="Rechercher…" style="height:38px;font-size:13.5px;padding-left:40px" aria-label="Rechercher un dossier">
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="table">
+            <thead><tr><th>Patient</th><th class="hide-sm">Dossier</th><th class="hide-sm">Diagnostic</th><th>Statut</th><th class="hide-sm">Dernière activité</th></tr></thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<!-- Nouveau rendez-vous -->
+<div class="modal-backdrop" id="modal" role="dialog" aria-modal="true" aria-labelledby="m-title">
+  <div class="modal">
+    <div class="modal-head">
+      <h3 id="m-title">Programmer un rendez-vous</h3>
+      <button class="icon-btn" onclick="closeModal()" aria-label="Fermer"><i data-icon="x"></i></button>
+    </div>
+    <form onsubmit="saveRdv(event)">
+      <div class="modal-body">
+        <div class="field">
+          <label class="label" for="m-patient">Patient</label>
+          <select class="input" id="m-patient"></select>
+        </div>
+        <div class="grid-2-eq" style="gap:12px">
+          <div class="field"><label class="label" for="m-date">Date</label><input class="input" type="date" id="m-date" required></div>
+          <div class="field"><label class="label" for="m-time">Heure</label><input class="input" type="time" id="m-time" value="09:00" required></div>
+        </div>
+        <div class="field" style="margin:0">
+          <label class="label" for="m-type">Type</label>
+          <select class="input" id="m-type"><option>Téléconsultation</option><option>Consultation au cabinet</option><option>Suivi de traitement</option></select>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-secondary" onclick="closeModal()">Annuler</button>
+        <button type="submit" class="btn btn-primary"><i data-icon="calendar"></i> Programmer</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script src="config.js?v=4.4.2"></script>
+<script src="api.js?v=4.4.2"></script>
+<script src="sidebar.js?v=4.4.2"></script>
+<script>
+const user = buildSidebar('admin.html', 'Tableau de bord');
+if (user?.name) document.getElementById('greet').textContent = `Bonjour, ${user.name.split(' ')[0]}`;
+
+/* ── Indicateurs (GET /api/admin/stats) ── */
+async function loadStats() {
+  let st;
+  try { st = await DX_API.get('/admin/stats'); } catch (e) { return toast(e.message, 'alert'); }
+  const STATS = [
+    { lbl: 'Patients suivis',          val: st.patients,             icon: 'users',    tone: 'tone-blue',  delta: `${st.commandes} commande${st.commandes > 1 ? 's' : ''} pharmacie`, up: true },
+    { lbl: "Rendez-vous aujourd'hui",  val: st.rendezVousAujourdhui, icon: 'calendar', tone: 'tone-amber', delta: 'Programmés pour ce jour', up: true },
+    { lbl: 'Rappels envoyés',          val: st.rappelsAujourdhui,    icon: 'bell',     tone: 'tone-green', delta: "Destinataires aujourd'hui", up: true },
+    { lbl: 'Ordonnances en attente',   val: st.ordonnancesEnAttente, icon: 'file',     tone: 'tone-red',   delta: `${st.ordonnancesTraitees} déjà traitées`, up: st.ordonnancesEnAttente === 0 },
+  ];
+  // Priorités du jour : comptes médecins à vérifier et urgences sans prise en charge
+  const prio = [];
+  if (st.comptesAVerifier) prio.push(`<a class="notice notice-warn" href="comptes.html" style="text-decoration:none">${icon('shield-check')}<div><b>${st.comptesAVerifier} compte${st.comptesAVerifier > 1 ? 's' : ''} médecin à vérifier</b> — contrôlez le numéro d'Ordre avant d'autoriser l'exercice.</div></a>`);
+  if (st.urgencesOuvertes) prio.push(`<a class="notice notice-danger" href="urgences.html" style="text-decoration:none">${icon('siren')}<div><b>${st.urgencesOuvertes} alerte${st.urgencesOuvertes > 1 ? 's' : ''} d'urgence sans prise en charge</b> — ouvrez la file des urgences.</div></a>`);
+  document.getElementById('priorites').innerHTML = prio.join('');
+  document.getElementById('priorites').hidden = !prio.length;
+  STATS.push({ lbl: 'Médecins vérifiés', val: st.medecinsActifs, icon: 'shield-check', tone: 'tone-teal', delta: st.comptesAVerifier ? `${st.comptesAVerifier} en attente de vérification` : 'Aucune demande en attente', up: !st.comptesAVerifier });
+  document.getElementById('stats').innerHTML = STATS.map(s => `
+    <div class="card stat">
+      <div class="top"><span class="lbl">${s.lbl}</span><span class="tile-ico ${s.tone}">${icon(s.icon, 'ico-sm')}</span></div>
+      <div class="val">${s.val}</div>
+      <div class="delta ${s.up ? 'up' : 'down'}">${icon(s.up ? 'trending' : 'activity', 'ico-sm')} ${s.delta}</div>
+    </div>`).join('');
+
+  const max = Math.max(1, ...st.semaine.map(j => j.consultations));
+  document.getElementById('bars').innerHTML = st.semaine.map(j => `
+    <div class="col"><div class="bar ${j.aujourdhui ? 'today' : ''}" style="height:${Math.max(3, Math.round(j.consultations / max * 100))}%"><b>${j.consultations}</b></div><small>${j.jour}</small></div>`).join('');
+  const total = st.semaine.reduce((n, j) => n + j.consultations, 0);
+  document.getElementById('week-total').innerHTML = `${total} cette semaine`;
+}
+
+/* ── Dossiers patients (GET /api/admin/dossiers) ── */
+let DOSSIERS = [];
+function renderRows() {
+  const q = document.getElementById('q').value.trim().toLowerCase();
+  const list = DOSSIERS.filter(d => !q || (d.nom + d.code + d.diagnostic + d.statut).toLowerCase().includes(q));
+  document.getElementById('rows').innerHTML = list.length ? list.map(d => `
+    <tr>
+      <td><div class="person"><span class="avatar">${esc(initials(d.nom))}</span><div><strong>${esc(d.nom)}</strong><span>${d.age ? d.age + ' ans' : 'Âge non renseigné'}</span></div></div></td>
+      <td class="hide-sm"><span class="mono">${esc(d.code)}</span></td>
+      <td class="hide-sm">${esc(d.diagnostic || '—')}</td>
+      <td><span class="badge badge-${esc(d.ton || 'gray')}">${esc(d.statut || '—')}</span></td>
+      <td class="hide-sm muted">${d.derniereActivite ? ago(d.derniereActivite) : '—'}</td>
+    </tr>`).join('') : `<tr><td colspan="5" class="muted" style="text-align:center;padding:28px">Aucun dossier ne correspond à « ${esc(q)} ».</td></tr>`;
+}
+async function loadDossiers() {
+  try { DOSSIERS = await DX_API.get('/admin/dossiers'); } catch (e) { return toast(e.message, 'alert'); }
+  renderRows();
+}
+document.getElementById('q').addEventListener('input', renderRows);
+
+/* ── Actions groupées (POST /api/admin/actions/{type}) ── */
+const ACTIONS = [
+  { lbl: 'Envoyer un rappel de médicaments', sub: 'Patients sous traitement',    icon: 'pill',     tone: 'tone-green',  type: 'medicaments' },
+  { lbl: 'Programmer un rendez-vous',        sub: 'Téléconsultation ou cabinet', icon: 'calendar', tone: 'tone-blue',   fn: true },
+  { lbl: "Message d'encouragement",          sub: 'Patients en suivi long',      icon: 'heart',    tone: 'tone-violet', type: 'encouragement' },
+  { lbl: 'Rappel de rendez-vous',            sub: 'Rendez-vous de demain',       icon: 'bell',     tone: 'tone-amber',  type: 'rendez_vous' },
+];
+document.getElementById('actions').innerHTML = ACTIONS.map((a, i) => `
+  <button class="action" onclick="runAction(${i}, this)">
+    <span class="tile-ico ${a.tone}">${icon(a.icon)}</span>
+    <div class="grow"><strong>${a.lbl}</strong><span>${a.sub}</span></div>
+    ${icon('chevron-right', 'ico-sm hint')}
+  </button>`).join('');
+async function runAction(i, btn) {
+  const a = ACTIONS[i];
+  if (a.fn) return openModal();
+  btn.disabled = true;
+  try { const r = await DX_API.post(`/admin/actions/${a.type}`); toast(r.message, a.icon); loadStats(); }
+  catch (e) { toast(e.message, 'alert'); }
+  finally { btn.disabled = false; }
+}
+
+/* ── Rendez-vous (POST /api/admin/rendez-vous) ── */
+function openModal() {
+  document.getElementById('m-patient').innerHTML = DOSSIERS.map(d => `<option value="${d.id}">${esc(d.nom)} (${esc(d.code)})</option>`).join('');
+  const t = new Date(Date.now() + 864e5);
+  document.getElementById('m-date').value = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+  document.getElementById('modal').classList.add('show');
+}
+function closeModal() { document.getElementById('modal').classList.remove('show'); }
+async function saveRdv(e) {
+  e.preventDefault();
+  const sel = document.getElementById('m-patient');
+  const body = {
+    dossierId: Number(sel.value),
+    date: document.getElementById('m-date').value,
+    heure: document.getElementById('m-time').value,
+    type: document.getElementById('m-type').value,
+  };
+  try {
+    const r = await DX_API.post('/admin/rendez-vous', body);
+    closeModal();
+    const d = new Date(r.dateHeure);
+    toast(`Rendez-vous programmé avec ${r.patient} le ${d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })} à ${body.heure}.`, 'calendar');
+    loadStats(); loadDossiers();
+  } catch (err) { toast(err.message, 'alert'); }
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+document.getElementById('modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
+
+function exportCSV() {
+  const head = 'Dossier;Patient;Âge;Diagnostic;Statut\n';
+  const body = DOSSIERS.map(d => [d.code, d.nom, d.age ?? '', d.diagnostic ?? '', d.statut ?? ''].join(';')).join('\n');
+  const blob = new Blob(['﻿' + head + body], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'dossiers-patients-docteurx.csv';
+  a.click();
+  URL.revokeObjectURL(a.href);
+  toast('Export des dossiers téléchargé.', 'download');
+}
+
+window.addEventListener('dx:notification', e => { if (['VERIFICATION', 'URGENCE', 'ORDONNANCE'].includes(e.detail.type)) loadStats(); });
+if (user) { loadStats(); loadDossiers(); }
+</script>
+</body>
+</html>

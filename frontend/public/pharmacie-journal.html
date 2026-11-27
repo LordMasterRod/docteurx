@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#0b2545">
+<title>Journal de la pharmacie · Docteur X</title>
+<link rel="icon" type="image/png" href="img/favicon.png">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="stylesheet" href="styles.css?v=4.4.2">
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar" id="sidebar"></aside>
+  <div class="main">
+    <main class="page">
+      <div class="page-head">
+        <div>
+          <p class="eyebrow">Espace pharmacien</p>
+          <h1>Journal de la pharmacie</h1>
+          <p>Tout ce qui s'est passé dans votre officine : connexions, commandes reçues, acceptées, payées et remises, ordonnances vérifiées, prix, stock, produits et catégories. Les entrées ne peuvent être ni modifiées ni supprimées.</p>
+        </div>
+        <button class="btn btn-secondary" type="button" id="imprimer"><i data-icon="printer" data-cls="ico-sm"></i> Imprimer</button>
+      </div>
+
+      <div class="filters-row">
+        <select class="select" id="famille" aria-label="Type d'événement">
+          <option value="">Tous les événements</option>
+          <option value="commande">Commandes et paiements</option>
+          <option value="stock">Stock et prix</option>
+          <option value="produit">Produits et catégories</option>
+          <option value="ordonnance">Ordonnances</option>
+          <option value="connexion">Connexions</option>
+        </select>
+        <div class="search" style="width:min(300px,100%)">
+          <i data-icon="search" data-cls="ico-sm"></i>
+          <input type="search" id="q" placeholder="Produit, patient, n° de commande…" style="height:40px;font-size:13.5px;padding-left:40px" aria-label="Rechercher">
+        </div>
+      </div>
+
+      <section class="card" style="overflow:hidden">
+        <div class="table-wrap">
+          <table class="table journal-table">
+            <thead><tr><th>Date</th><th>Personne</th><th>Événement</th><th>Détail</th></tr></thead>
+            <tbody id="rows"><tr><td colspan="4" class="empty-state">Chargement…</td></tr></tbody>
+          </table>
+        </div>
+        <div class="card-body" style="text-align:center"><button class="btn btn-ghost" type="button" id="more" hidden>Afficher plus</button></div>
+      </section>
+    </main>
+  </div>
+</div>
+<script src="config.js?v=4.4.2"></script>
+<script src="api.js?v=4.4.2"></script>
+<script src="sidebar.js?v=4.4.2"></script>
+<script src="print.js?v=4.4.2"></script>
+<script>
+const user = buildSidebar('pharmacie-journal.html', 'Journal de la pharmacie');
+const $ = id => document.getElementById(id);
+const ACTIONS = {
+  connexion: ['connexion', 'Connexion'], connexion_echec: ['connexion', 'Connexion refusée'], connexion_bloquee: ['connexion', 'Connexion bloquée'],
+  mot_de_passe: ['connexion', 'Mot de passe changé'],
+  commande_passee: ['commande', 'Commande reçue'], commande_acceptee: ['commande', 'Commande acceptée'], commande_refusee: ['commande', 'Commande refusée'],
+  commande_annulee: ['commande', 'Commande annulée'], commande_remise: ['commande', 'Commande remise au patient'], remise_code_faux: ['commande', 'Code de remise erroné'],
+  paiement_initie: ['commande', 'Paiement demandé'], paiement_reussi: ['commande', 'Paiement reçu'],
+  ordonnance_verifiee: ['ordonnance', 'Ordonnance vérifiée (code)'], ordonnance_controlee: ['ordonnance', 'Ordonnance consultée'],
+  officine_stock: ['stock', 'Stock / prix'], officine_produit: ['produit', 'Produit'], officine_categorie: ['produit', 'Catégorie'],
+  officine_fiche: ['stock', 'Fiche de l\'officine'],
+};
+let lignes = [], minuteur = null;
+
+function objet(e) {
+  if (e.cibleType === 'commande') return `<a class="text-link" href="officine.html?id=${e.cibleId}">Commande n° ${e.cibleId}</a> · `;
+  if (e.cibleType === 'ordonnance') return `Ordonnance n° ${e.cibleId} · `;
+  return '';
+}
+
+function visibles() {
+  const f = $('famille').value;
+  return lignes.filter(e => !f || (ACTIONS[e.action]?.[0] || '') === f);
+}
+
+function render() {
+  $('rows').innerHTML = visibles().map(e => `<tr>
+    <td class="mono" style="white-space:nowrap">${new Date(e.quand).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'medium' })}</td>
+    <td>${e.acteur ? `${esc(e.acteur)}<br><small class="muted">${ROLE_LABEL[e.role] || esc(e.role || '')}</small>` : '<span class="muted">Système</span>'}</td>
+    <td>${ACTIONS[e.action]?.[1] || esc(e.action)}</td>
+    <td>${objet(e)}${esc(e.detail || '')}</td></tr>`).join('') || '<tr><td colspan="4" class="empty-state">Aucun événement.</td></tr>';
+}
+
+async function load(suite = false) {
+  const p = new URLSearchParams({ limite: '150' });
+  if ($('q').value.trim()) p.set('q', $('q').value.trim());
+  if (suite && lignes.length) p.set('avant', lignes[lignes.length - 1].id);
+  try {
+    const l = await DX_API.get('/officine/journal?' + p);
+    lignes = suite ? lignes.concat(l) : l;
+    render();
+    $('more').hidden = l.length < 150;
+  } catch (e) { $('rows').innerHTML = `<tr><td colspan="4" class="empty-state">${esc(e.message)}</td></tr>`; }
+}
+
+$('famille').addEventListener('change', render);
+$('q').addEventListener('input', () => { clearTimeout(minuteur); minuteur = setTimeout(() => load(), 250); });
+$('more').addEventListener('click', () => load(true));
+$('imprimer').addEventListener('click', async () => {
+  const P = DX_PRINT;
+  let nom = '';
+  try { nom = (await DX_API.get('/officine')).nom; } catch { /* sans nom */ }
+  const f = $('famille');
+  P.imprimer({
+    titre: 'Journal de la pharmacie', fichier: `Journal ${nom} ${new Date().toISOString().slice(0, 10)}`,
+    sousTitre: [nom, f.value ? f.options[f.selectedIndex].text : '', $('q').value.trim() ? 'recherche « ' + $('q').value.trim() + ' »' : ''].filter(Boolean).join(' · '),
+    corps: P.tableau([{ titre: 'Date' }, { titre: 'Personne' }, { titre: 'Événement' }, { titre: 'Détail' }],
+      visibles().map(e => [P.date(e.quand), e.acteur || 'Système', ACTIONS[e.action]?.[1] || e.action,
+        (e.cibleType === 'commande' ? 'Commande n° ' + e.cibleId + ' · ' : '') + (e.detail || '')])),
+  });
+});
+window.addEventListener('dx:commande', () => load());
+if (user) load();
+</script>
+</body>
+</html>

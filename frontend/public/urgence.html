@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#0b2545">
+<title>Urgence · Docteur X</title>
+<link rel="icon" type="image/png" href="img/favicon.png">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="stylesheet" href="styles.css?v=4.4.2">
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar" id="sidebar"></aside>
+
+  <div class="main">
+    <main class="page">
+      <div class="page-head">
+        <div>
+          <p class="eyebrow" style="color:var(--danger)">Urgence</p>
+          <h1>Centre d'assistance médicale</h1>
+          <p>Appelez le numéro d'urgence ou alertez l'équipe d'urgence de Docteur X.</p>
+        </div>
+      </div>
+
+      <!-- Numéro d'urgence -->
+      <section class="sos">
+        <div>
+          <span class="tag"><i></i> Ligne ouverte</span>
+          <h2>Numéro vert d'urgence</h2>
+          <div class="num" id="num"></div>
+          <p>En cas de danger vital, appelez ce numéro sans attendre.</p>
+        </div>
+        <a class="sos-btn" id="call-main"><span class="sos-inner"><i data-icon="phone"></i><span>Appeler<br> maintenant</span></span></a>
+      </section>
+
+      <!-- Situations -->
+      <div class="section-title mt-24"><h2>Situations d'urgence</h2></div>
+      <div class="situations" id="situations"></div>
+
+      <div class="grid-2-eq mt-24">
+        <!-- Signalement à l'équipe d'urgence -->
+        <section class="card" style="overflow:hidden" id="alerte-card">
+          <div class="card-head">
+            <div style="display:flex;gap:12px;align-items:center">
+              <span class="tile-ico tone-red"><i data-icon="siren"></i></span>
+              <div><h2>Alerter l'équipe d'urgence</h2><p>Les opérateurs de régulation en garde sont prévenus immédiatement, puis les médecins si besoin.</p></div>
+            </div>
+          </div>
+          <form class="card-body" id="alerte-form" novalidate>
+            <div class="notice notice-warn" style="margin-bottom:16px"><i data-icon="alert"></i><div><b>En cas de danger vital, appelez d'abord le numéro d'urgence.</b> Ce signalement prévient un opérateur qui vous rappelle et coordonne la prise en charge ; une ambulance n'est annoncée ici que lorsqu'elle est réellement en route.</div></div>
+            <div class="field">
+              <label class="label" for="a-situation">Situation</label>
+              <select class="select" id="a-situation" required></select>
+            </div>
+            <div class="field">
+              <label class="label" for="a-description">Ce qui se passe <small class="muted">(facultatif)</small></label>
+              <textarea class="textarea" id="a-description" rows="2" maxlength="1000" placeholder="Ex. Mon père a une douleur dans la poitrine depuis 20 minutes."></textarea>
+            </div>
+            <div class="form-grid">
+              <div class="field">
+                <label class="label" for="a-telephone">Téléphone pour vous rappeler</label>
+                <input class="input" id="a-telephone" type="tel" autocomplete="tel" placeholder="+243 81 234 5678">
+              </div>
+              <div class="field">
+                <label class="label" for="a-adresse">Adresse ou point de repère</label>
+                <input class="input" id="a-adresse" maxlength="300" placeholder="Ex. Lemba, près du marché Super">
+              </div>
+            </div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:16px">
+              <button class="btn btn-secondary btn-sm" type="button" id="a-geo"><i data-icon="navigation" data-cls="ico-sm"></i> Partager ma position</button>
+              <span class="muted" id="a-geo-status" style="font-size:12.5px"></span>
+            </div>
+            <button class="btn btn-danger btn-lg btn-block" type="submit" id="a-send"><i data-icon="siren"></i> Envoyer l'alerte</button>
+          </form>
+          <div id="alerte-suivi" hidden></div>
+        </section>
+        <!-- Premiers gestes -->
+        <section class="card">
+          <div class="card-head">
+            <div style="display:flex;gap:12px;align-items:center">
+              <span class="tile-ico tone-amber"><i data-icon="shield"></i></span>
+              <div><h2>En attendant les secours</h2><p>Les bons réflexes</p></div>
+            </div>
+          </div>
+          <div class="card-body">
+            <ol class="first-aid" style="list-style:none">
+              <li><b>1</b>Gardez votre calme et mettez-vous, vous et la victime, en sécurité.</li>
+              <li><b>2</b>Appelez le numéro d'urgence et indiquez l'adresse exacte et un point de repère.</li>
+              <li><b>3</b>Ne déplacez pas un blessé, sauf en cas de danger immédiat.</li>
+              <li><b>4</b>Vérifiez s'il respire et restez auprès de lui jusqu'à l'arrivée des secours.</li>
+              <li><b>5</b>Gardez votre téléphone allumé et la ligne libre pour être rappelé.</li>
+            </ol>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+
+<script src="config.js?v=4.4.2"></script>
+<script src="api.js?v=4.4.2"></script>
+<script src="sidebar.js?v=4.4.2"></script>
+<script>
+const user = buildSidebar('urgence.html', 'Urgence');
+
+document.getElementById('num').textContent = DX_CONFIG.emergencyDisplay;
+document.getElementById('call-main').href = DX_CONFIG.emergencyTel;
+
+const URGENCES = [
+  { l: 'Accident / traumatisme',      s: 'Chute, blessure, accident de la route', i: 'car' },
+  { l: 'Douleur à la poitrine',       s: 'Suspicion de crise cardiaque',          i: 'heart-pulse' },
+  { l: 'Difficultés respiratoires',   s: 'Étouffement, crise d\'asthme',          i: 'wind' },
+  { l: 'Perte de connaissance',       s: 'Malaise, évanouissement',               i: 'eye-off' },
+  { l: 'Intoxication',                s: 'Produit, médicament, aliment',          i: 'flask' },
+  { l: 'Accouchement imminent',       s: 'Contractions rapprochées, perte des eaux', i: 'baby' },
+];
+document.getElementById('situations').innerHTML = URGENCES.map(u => `
+  <div class="card situation">
+    <span class="tile-ico tone-red">${icon(u.i)}</span>
+    <div><strong>${u.l}</strong><span>${u.s}</span></div>
+    <a class="icon-btn" href="${DX_CONFIG.emergencyTel}" title="Appeler pour : ${u.l}" aria-label="Appeler pour : ${u.l}">${icon('phone')}</a>
+  </div>`).join('');
+
+/* ── Signalement d'urgence (POST /api/urgences) ── */
+const $ = id => document.getElementById(id);
+let position = null, alerteId = Number(new URLSearchParams(location.search).get('id')) || null;
+
+$('a-situation').innerHTML = [...URGENCES.map(u => u.l), 'Autre urgence'].map(l => `<option>${esc(l)}</option>`).join('');
+const pre = new URLSearchParams(location.search);
+const sourceAlerte = pre.get('source') === 'pre_diagnostic' ? 'pre_diagnostic' : 'urgence';
+if (pre.get('situation')) $('a-situation').value = pre.get('situation');
+if (pre.get('description')) $('a-description').value = pre.get('description');
+
+document.getElementById('situations').addEventListener('click', e => {
+  const card = e.target.closest('.situation');
+  if (!card || e.target.closest('a')) return;
+  $('a-situation').value = card.querySelector('strong').textContent;
+  $('alerte-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+
+$('a-geo').addEventListener('click', () => {
+  if (!navigator.geolocation) { $('a-geo-status').textContent = 'Position indisponible sur cet appareil.'; return; }
+  $('a-geo-status').textContent = 'Localisation en cours…';
+  navigator.geolocation.getCurrentPosition(
+    p => { position = { latitude: p.coords.latitude, longitude: p.coords.longitude };
+           $('a-geo-status').textContent = `Position partagée (précision ${Math.round(p.coords.accuracy)} m).`; },
+    () => { $('a-geo-status').textContent = 'Position refusée : indiquez votre adresse ou un repère.'; },
+    { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+});
+
+$('alerte-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const btn = $('a-send');
+  btn.disabled = true;
+  try {
+    const d = await DX_API.post('/urgences', {
+      situation: $('a-situation').value, description: $('a-description').value,
+      telephone: $('a-telephone').value, adresse: $('a-adresse').value,
+      latitude: position?.latitude ?? null, longitude: position?.longitude ?? null, source: sourceAlerte,
+    });
+    alerteId = d.alerte.id;
+    history.replaceState(null, '', 'urgence.html?id=' + alerteId);
+    showSuivi(d);
+    toast("Alerte envoyée à l'équipe d'urgence.", 'siren');
+  } catch (err) { toast(err.message, 'alert'); }
+  finally { btn.disabled = false; }
+});
+
+const ETAPES_PATIENT = {
+  engagee: ['notice-warn', 'Ambulance en route', a => `${esc(a.ambulance.service)}${a.ambulance.vehicule ? ' · ' + esc(a.ambulance.vehicule) : ''}. Restez à l'adresse indiquée.`],
+  sur_place: ['notice-warn', 'Ambulance sur place', () => 'L\'équipe est arrivée.'],
+  transport: ['notice-info', 'Transport en cours', a => `Vers ${esc(a.ambulance.destination || 'l\'hôpital')}.`],
+  arrivee: ['notice-ok', 'Arrivée à destination', a => esc(a.ambulance.destination || '')],
+  annulee: ['notice-info', 'Ambulance annulée', () => 'Suivez les consignes de l\'opérateur dans le fil ci-dessous.'],
+};
+function ambulancePatient(a) {
+  if (!a.ambulance) return '';
+  const [cls, titre, texte] = ETAPES_PATIENT[a.ambulance.etape];
+  return `<div class="notice ${cls} amb-public">${icon('ambulance')}<div><strong>${titre}</strong><span> ${texte(a)}${a.ambulance.telephone && a.ambulance.etape === 'engagee' ? ` Équipage : <a class="text-link" href="tel:${esc(a.ambulance.telephone)}">${esc(a.ambulance.telephone)}</a>` : ''}</span></div></div>`;
+}
+
+function showSuivi(d) {
+  const a = d.alerte;
+  const [cls, lbl] = URGENCE_STATUTS[a.statut];
+  $('alerte-form').hidden = true;
+  const suivi = $('alerte-suivi');
+  suivi.hidden = false;
+  const brouillon = $('u-inp')?.value || '';
+  suivi.innerHTML = `
+    <div class="card-body" style="display:grid;gap:12px;border-bottom:1px solid var(--border)">
+      <div class="row-between" style="gap:10px;flex-wrap:wrap">
+        <strong>${esc(a.situation)}</strong><span class="badge ${cls}">${lbl}</span>
+      </div>
+      <p class="muted" style="font-size:13px;margin:0">${a.statut === 'ouverte'
+        ? `Signalée ${ago(a.creeLe)}. Un opérateur va vous répondre ou vous appeler ; gardez votre téléphone (${esc(a.telephone)}) allumé. Si la situation s'aggrave, appelez le ${esc(DX_CONFIG.emergencyDisplay)}.`
+        : a.statut === 'prise_en_charge' ? `${esc(a.prisEnChargePar)} suit votre situation et peut vous appeler au ${esc(a.telephone)} ou ici, dans l'application.`
+        : `Alerte clôturée${a.noteCloture ? ' : ' + esc(a.noteCloture) : '.'}`}</p>
+      ${ambulancePatient(a)}
+      ${a.statut === 'prise_en_charge' ? `<div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-danger btn-sm" type="button" data-call="audio">${icon('phone', 'ico-sm')} Appeler ${esc(a.prisEnChargePar)}</button>
+        <button class="btn btn-secondary btn-sm" type="button" data-call="video">${icon('video', 'ico-sm')} Vidéo</button></div>` : ''}
+    </div>
+    <div class="chat chat-embed" style="border:0;border-radius:0;height:320px">
+      <div class="chat-body" id="u-msgs"></div>
+      ${a.statut !== 'cloturee' ? `<form class="chat-input" id="u-form"><input id="u-inp" placeholder="Écrire à l'équipe d'urgence…" autocomplete="off" aria-label="Message à l'équipe d'urgence"><button class="send send-danger" aria-label="Envoyer">${icon('send')}</button></form>` : ''}
+    </div>
+    <div class="card-body" style="display:flex;gap:10px;flex-wrap:wrap;border-top:1px solid var(--border)">
+      ${a.statut !== 'cloturee' ? '<button class="btn btn-ghost btn-sm" type="button" id="u-cancel">Annuler l\'alerte</button>' : '<button class="btn btn-secondary btn-sm" type="button" id="u-new">Nouvelle alerte</button>'}
+    </div>`;
+  renderUrgenceThread($('u-msgs'), d.messages, user.id);
+  if ($('u-inp')) $('u-inp').value = brouillon;
+  suivi.querySelectorAll('[data-call]').forEach(b => b.addEventListener('click', () => {
+    if (!window.DX_CALL) return toast('Appels indisponibles : rechargez la page.', 'alert');
+    DX_CALL.lancer({ alerteId: a.id }, b.dataset.call);
+  }));
+  $('u-form')?.addEventListener('submit', async e => {
+    e.preventDefault();
+    const contenu = $('u-inp').value.trim();
+    if (!contenu) return;
+    try { showSuivi(await DX_API.post(`/urgences/${a.id}/messages`, { contenu })); $('u-inp').value = ''; $('u-inp').focus(); }
+    catch (err) { toast(err.message, 'alert'); }
+  });
+  $('u-cancel')?.addEventListener('click', async () => {
+    try { showSuivi(await DX_API.post(`/urgences/${a.id}/cloture`, {})); toast('Alerte annulée.'); }
+    catch (err) { toast(err.message, 'alert'); }
+  });
+  $('u-new')?.addEventListener('click', () => {
+    alerteId = null; history.replaceState(null, '', 'urgence.html');
+    suivi.hidden = true; $('alerte-form').hidden = false;
+  });
+}
+
+async function chargerSuivi() {
+  try {
+    if (!alerteId) {
+      const miennes = await DX_API.get('/urgences/miennes');
+      alerteId = miennes.find(a => a.statut !== 'cloturee')?.id || null;
+    }
+    if (alerteId) {
+      showSuivi(await DX_API.get('/urgences/' + alerteId));
+      // Arrivée depuis un pré-diagnostic alors qu'une alerte est déjà ouverte : on ne perd pas les informations
+      if (pre.get('description') && !window.dxPrefillUtilise && $('u-inp')) {
+        window.dxPrefillUtilise = true;
+        $('u-inp').value = pre.get('description');
+        toast('Vous avez déjà une alerte en cours. Envoyez ces informations à l’équipe qui la suit.', 'siren', { duree: 8000 });
+        $('u-inp').focus();
+      }
+    }
+  } catch (e) { if (e.status !== 404) toast(e.message, 'alert'); alerteId = null; }
+}
+window.addEventListener('dx:urgence', e => { if (e.detail.alerteId === alerteId) chargerSuivi(); });
+window.addEventListener('dx:open', e => {
+  const id = Number(new URLSearchParams(e.detail.lien.split('?')[1] || '').get('id'));
+  if (id) { alerteId = id; chargerSuivi(); }
+});
+window.dxHandlesNotification = n => (n.type.startsWith('URGENCE') || n.type === 'APPEL_URG') && n.referenceId === alerteId && !document.hidden;
+if (user) chargerSuivi();
+</script>
+</body>
+</html>

@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#0b2545">
+<title>Téléconsultation · Docteur X</title>
+<link rel="icon" type="image/png" href="img/favicon.png">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="stylesheet" href="styles.css?v=4.4.2">
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar" id="sidebar"></aside>
+
+  <div class="main">
+    <main class="page">
+
+      <!-- Liste : médecins (patient) ou conversations (médecin) -->
+      <section id="view-list">
+        <div class="page-head">
+          <div>
+            <p class="eyebrow">Téléconsultation</p>
+            <h1 id="list-title">Consultez un médecin vérifié</h1>
+            <p id="list-sub">Chaque médecin a été vérifié auprès de l'Ordre. Écrivez-lui : il vous répond dans cette messagerie privée.</p>
+          </div>
+          <span class="badge badge-green" id="online-ct"></span>
+        </div>
+
+        <section class="card" id="conv-card" style="margin-bottom:22px" hidden>
+          <div class="card-head"><div><h2 id="conv-title">Mes conversations</h2><p id="conv-sub">Reprenez un échange avec un médecin.</p></div></div>
+          <div id="conversation-list"></div>
+        </section>
+
+        <div id="docs-zone">
+          <div class="row-between" style="margin-bottom:16px;flex-wrap:wrap;gap:10px">
+            <div class="chips" id="filters"></div>
+            <select class="select" id="spec-filter" style="width:auto;min-width:220px;height:40px" aria-label="Filtrer par spécialité"><option value="">Toutes les spécialités</option></select>
+          </div>
+          <div class="doc-grid" id="doc-list"></div>
+        </div>
+      </section>
+
+      <!-- Conversation -->
+      <section id="view-chat" hidden>
+        <button class="btn btn-ghost btn-sm" style="margin:-6px 0 14px -10px" onclick="showList()"><i data-icon="arrow-left" data-cls="ico-sm"></i> Retour</button>
+        <div class="card chat">
+          <div class="chat-head" id="chat-head"></div>
+          <div class="chat-body" id="msgs" aria-live="polite"></div>
+          <div class="chat-quick" id="quick"></div>
+          <form class="chat-input" onsubmit="send(event)">
+            <input type="file" id="fichier" accept="image/jpeg,image/png,image/webp,application/pdf" hidden>
+            <button class="chat-tool" type="button" id="btn-joindre" title="Joindre une photo ou un PDF" aria-label="Joindre une photo ou un PDF"><i data-icon="paperclip"></i></button>
+            <button class="chat-tool" type="button" id="btn-photo" title="Prendre une photo (lésion, dent, gorge…)" aria-label="Prendre une photo"><i data-icon="camera"></i></button>
+            <input id="inp" maxlength="4000" placeholder="Écrivez votre message…" autocomplete="off" aria-label="Message">
+            <button class="send" aria-label="Envoyer"><i data-icon="send"></i></button>
+          </form>
+        </div>
+      </section>
+
+    </main>
+  </div>
+</div>
+
+<!-- Profil d'un médecin -->
+<div class="modal-backdrop" id="profil-modal" role="dialog" aria-modal="true" aria-labelledby="pm-nom">
+  <div class="modal" style="max-width:560px">
+    <div class="modal-head">
+      <h3 id="pm-nom">Profil du médecin</h3>
+      <button class="icon-btn" type="button" onclick="closeProfil()" aria-label="Fermer"><i data-icon="x"></i></button>
+    </div>
+    <div class="modal-body" id="pm-body" style="display:grid;gap:16px;max-height:65vh;overflow-y:auto"></div>
+    <div class="modal-foot"><button class="btn btn-secondary" type="button" onclick="closeProfil()">Fermer</button><button class="btn btn-primary" type="button" id="pm-chat"><i data-icon="message" data-cls="ico-sm"></i> Écrire à ce médecin</button></div>
+  </div>
+</div>
+
+<script src="config.js?v=4.4.2"></script>
+<script src="api.js?v=4.4.2"></script>
+<script src="sidebar.js?v=4.4.2"></script>
+<script src="camera.js?v=4.4.2"></script>
+<script>
+const user = buildSidebar('teleconsultation.html', user0Title());
+function user0Title() { return getUser()?.role === 'medecin' ? 'Messages' : 'Téléconsultation'; }
+const patient = user?.role === 'patient';
+const $ = id => document.getElementById(id);
+
+let DOCS = [], CONVERSATIONS = [], filter = 'all', specFilter = '';
+let conversationId = null, conversation = null, lastSignature = '', polling = null;
+let dossierRef = null;   // { id, specialite } quand on arrive depuis la consultation
+const DISPO = { now: ['badge-green', 'var(--success)'], soon: ['badge-amber', 'var(--warning)'], off: ['badge-gray', 'var(--hint)'] };
+/** Statut réel calculé par le serveur : la pastille et le badge suivent l'activité du médecin. */
+const STATUT_MED = {
+  disponible: ['badge-green', 'var(--success)'], consultation: ['badge-amber', 'var(--warning)'], urgence: ['badge-red', 'var(--danger)'],
+  bientot: ['badge-amber', 'var(--warning)'], hors_ligne: ['badge-gray', 'var(--hint)'], absent: ['badge-gray', 'var(--hint)'],
+};
+const styleMed = d => STATUT_MED[d.statut] || DISPO[d.disponibilite] || ['badge-gray', 'var(--hint)'];
+
+/* ── Liste des médecins (patient) ── */
+function renderFilters() {
+  const F = { all: 'Tous', now: 'Disponibles maintenant', soon: 'Occupés ou bientôt disponibles' };
+  $('filters').innerHTML = Object.entries(F).map(([k, l]) =>
+    `<button class="chip ${filter === k ? 'active' : ''}" type="button" onclick="filter='${k}';renderFilters();renderDocs()">${l}</button>`).join('');
+}
+
+function renderDocs() {
+  const list = DOCS.filter(d => (filter === 'all' || d.disponibilite === filter) && (!specFilter || d.specialite === specFilter));
+  if (!list.length) {
+    $('doc-list').innerHTML = `<div class="card empty" style="grid-column:1/-1"><span class="tile-ico tone-blue">${icon('stethoscope')}</span><h3>Aucun médecin dans cette sélection</h3><p>${DOCS.length ? 'Essayez un autre filtre.' : "Les médecins apparaissent ici une fois leur numéro d'Ordre vérifié par l'autorité de contrôle."}</p></div>`;
+    return;
+  }
+  $('doc-list').innerHTML = list.map(d => `
+    <article class="card doc">
+      <div class="doc-top">
+        <span class="avatar" style="background:${d.couleur}14;color:${d.couleur};--dot:${styleMed(d)[1]}">${esc(initials(d.nom))}</span>
+        <div class="grow">
+          <h3>${esc(d.nom)}</h3>
+          <div class="spec">${esc(d.specialite)}</div>
+          <span class="badge ${styleMed(d)[0]} presence-${esc(d.statut || '')}" style="margin-top:8px">${d.statut === 'consultation' ? icon('video', 'ico-sm') + ' ' : ''}${esc(d.attente || '')}</span>
+        </div>
+        ${d.avis ? `<div class="rating">${icon('star')} ${Number(d.note).toFixed(1).replace('.', ',')} <span>(${Number(d.avis)})</span></div>` : '<span class="badge badge-blue">Nouveau</span>'}
+      </div>
+      ${d.bio ? `<p class="muted" style="font-size:13px;line-height:1.55;margin:0">${esc(d.bio.length > 160 ? d.bio.slice(0, 160) + '…' : d.bio)}</p>` : ''}
+      <div class="doc-facts">
+        <div><small>Expérience</small><b>${d.experience} an${d.experience > 1 ? 's' : ''}</b></div>
+        <div><small>Langues</small><b>${esc(d.langues || 'Français')}</b></div>
+        <div><small>Lieu</small><b>${esc(d.lieuExercice || '—')}</b></div>
+      </div>
+      <div class="verified">${icon('shield-check')} N° d'Ordre ${esc(d.numeroOrdre || '')} vérifié</div>
+      <div class="doc-actions" style="display:flex;gap:8px">
+        <button class="btn btn-secondary" type="button" onclick="openProfil(${d.id})">Voir le profil</button>
+        <button class="btn btn-primary" type="button" onclick="openChat(${d.id})" ${d.disponibilite !== 'now' ? `title="${d.statut === 'consultation' ? 'En consultation : il lira votre message dès la fin.' : 'Il lira votre message à son retour.'}"` : ''}>${icon('message')} Écrire</button>
+      </div>
+      <div class="doc-call">
+        <button class="btn btn-secondary btn-sm" type="button" onclick="appeler(${d.id}, 'audio')" title="Appeler ${esc(d.nom)} (audio)">${icon('phone', 'ico-sm')} Appel audio</button>
+        <button class="btn btn-secondary btn-sm" type="button" onclick="appeler(${d.id}, 'video')" title="Appeler ${esc(d.nom)} (vidéo)">${icon('video', 'ico-sm')} Appel vidéo</button>
+      </div>
+    </article>`).join('');
+  hydrateIcons();
+}
+
+function openProfil(id) {
+  const d = DOCS.find(x => x.id === id);
+  if (!d) return;
+  $('pm-nom').textContent = d.nom;
+  const liste = (titre, ico, items) => items?.length ? `<div><h4 style="font-size:13.5px;margin-bottom:8px">${titre}</h4><ul class="line-list">${items.map(l => `<li>${icon(ico)}<span>${esc(l)}</span></li>`).join('')}</ul></div>` : '';
+  $('pm-body').innerHTML = `
+    <div style="display:flex;gap:12px;align-items:center">
+      <span class="avatar" style="width:52px;height:52px;background:${d.couleur}14;color:${d.couleur}">${esc(initials(d.nom))}</span>
+      <div><b>${esc(d.specialite)}</b><div class="verified" style="margin-top:4px">${icon('shield-check')} N° d'Ordre ${esc(d.numeroOrdre || '')} vérifié par Docteur X</div></div>
+    </div>
+    ${d.bio ? `<p style="font-size:14px;line-height:1.6;margin:0">${esc(d.bio)}</p>` : ''}
+    <dl class="kv"><dt>Expérience</dt><dd>${d.experience} an${d.experience > 1 ? 's' : ''}</dd><dt>Langues</dt><dd>${esc(d.langues || 'Français')}</dd><dt>Lieu d'exercice</dt><dd>${esc(d.lieuExercice || '—')}</dd><dt>Disponibilité</dt><dd>${esc(d.attente || '')}</dd></dl>
+    ${liste('Parcours', 'briefcase', d.parcours)}
+    ${liste('Diplômes et formations', 'graduation', d.formation)}`;
+  $('pm-chat').onclick = () => { closeProfil(); openChat(id); };
+  $('profil-modal').classList.add('show');
+}
+function closeProfil() { $('profil-modal').classList.remove('show'); }
+$('profil-modal').addEventListener('click', e => { if (e.target.id === 'profil-modal') closeProfil(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeProfil(); });
+
+/* ── Conversations ── */
+function renderConversations() {
+  const list = $('conversation-list');
+  list.replaceChildren();
+  $('conv-card').hidden = patient && !CONVERSATIONS.length;
+  if (!CONVERSATIONS.length) {
+    list.innerHTML = `<div class="empty-state notification-empty">${icon('inbox')}<p>${patient ? 'Aucune conversation.' : 'Aucun patient ne vous a encore écrit. Passez-vous « Disponible » dans Mon profil pour apparaître en tête de liste.'}</p></div>`;
+    return;
+  }
+  for (const c of CONVERSATIONS) {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'queue-item';
+    item.innerHTML = `<span class="avatar"></span><span class="who"><strong></strong><small class="preview"></small></span>
+      <span style="display:grid;justify-items:end;gap:6px"><small class="muted" style="font-size:11.5px">${ago(c.derniereActivite)}</small>${c.messagesNonLus ? `<span class="nav-badge" style="margin:0">${c.messagesNonLus}</span>` : ''}</span>`;
+    item.querySelector('.avatar').textContent = initials(c.correspondant);
+    item.querySelector('strong').textContent = `${c.correspondant}${patient ? ' · ' + c.correspondantDetail : ''}`;
+    const prev = item.querySelector('.preview');
+    prev.textContent = c.dernierMessage ? (c.dernierMessageDeMoi ? 'Vous : ' : '') + c.dernierMessage : 'Nouvelle conversation';
+    if (c.messagesNonLus) { item.querySelector('strong').style.color = 'var(--primary-600)'; prev.style.color = 'var(--text)'; prev.style.fontWeight = '600'; }
+    const actions = document.createElement('span');
+    actions.className = 'conv-call';
+    actions.innerHTML = `<span role="button" tabindex="0" class="icon-btn" data-t="audio" title="Appel audio" aria-label="Appel audio avec ${esc(c.correspondant)}">${icon('phone')}</span><span role="button" tabindex="0" class="icon-btn" data-t="video" title="Appel vidéo" aria-label="Appel vidéo avec ${esc(c.correspondant)}">${icon('video')}</span>`;
+    actions.addEventListener('click', e => {
+      const b = e.target.closest('[data-t]');
+      if (!b) return;
+      e.stopPropagation();
+      openConversation(c.id).then(() => lancerAppel(b.dataset.t));
+    });
+    actions.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset.t) e.target.click(); });
+    item.appendChild(actions);
+    item.addEventListener('click', () => openConversation(c.id));
+    list.appendChild(item);
+  }
+}
+
+async function loadConversations() {
+  try { CONVERSATIONS = await DX_API.get('/conversations'); renderConversations(); }
+  catch (e) { toast(e.message, 'alert'); }
+}
+
+/** Lance un appel dans la conversation ouverte (appel.js est chargé par sidebar.js). */
+function lancerAppel(type) {
+  if (!conversationId) return;
+  if (!window.DX_CALL) return toast('Les appels se chargent, réessayez dans un instant.', 'info');
+  DX_CALL.lancer(conversationId, type);
+}
+/** Depuis la carte d'un médecin : ouvre (ou crée) la conversation, puis appelle. */
+async function appeler(medecinFicheId, type) {
+  const d = DOCS.find(x => x.id === medecinFicheId);
+  if (d && d.disponibilite !== 'now')
+    toast(d.statut === 'consultation' ? `${d.nom} est en consultation : s’il ne décroche pas, il verra votre appel manqué et pourra vous rappeler dès la fin.`
+      : `${d.nom} ${({ hors_ligne: 'est hors ligne', urgence: 'est sur une urgence', bientot: 'sera bientôt disponible' })[d.statut] || 'est indisponible'} : s’il ne décroche pas, il verra votre appel manqué et pourra vous rappeler.`, 'info', { duree: 7000 });
+  await openChat(medecinFicheId);
+  lancerAppel(type);
+}
+
+async function openChat(medecinFicheId) {
+  try {
+    const c = await DX_API.post('/conversations', { medecinId: medecinFicheId });
+    await openConversation(c.id, c);
+  } catch (e) { toast(e.message, 'alert'); }
+}
+
+async function openConversation(id, dto) {
+  conversationId = id;
+  lastSignature = '';
+  try { conversation = dto || await DX_API.get('/conversations/' + id); }
+  catch (e) { conversationId = null; return toast(e.message, 'alert'); }
+  history.replaceState(null, '', 'teleconsultation.html?conversation=' + id);
+  $('view-list').hidden = true;
+  $('view-chat').hidden = false;
+  const fiche = DOCS.find(d => d.id === conversation.medecinId);
+  const nom = conversation.correspondant;
+  $('chat-head').innerHTML = `
+    <span class="avatar" style="background:#155eef14;color:#155eef">${esc(initials(nom))}</span>
+    <div class="grow"><strong>${esc(nom)}</strong><span>${esc(conversation.correspondantDetail)} · conversation privée${fiche ? ` · <b data-presence class="presence presence-${esc(fiche.statut || '')}">${esc(fiche.attente || '')}</b>` : ''}</span></div>
+    <div class="chat-call">
+      <button class="btn btn-secondary btn-sm" type="button" data-call="audio" title="Appel audio" aria-label="Appel audio avec ${esc(nom)}">${icon('phone', 'ico-sm')}<span class="lbl">Audio</span></button>
+      <button class="btn btn-primary btn-sm" type="button" data-call="video" title="Appel vidéo" aria-label="Appel vidéo avec ${esc(nom)}">${icon('video', 'ico-sm')}<span class="lbl">Vidéo</span></button>
+    </div>
+    ${fiche ? `<button class="btn btn-secondary btn-sm" type="button" onclick="openProfil(${fiche.id})">Profil</button>` : ''}`;
+  $('chat-head').querySelectorAll('[data-call]').forEach(b => b.addEventListener('click', () => lancerAppel(b.dataset.call)));
+  $('quick').innerHTML = patient
+    ? ['J’ai de la fièvre', 'J’ai mal depuis 2 jours', 'Je voudrais une ordonnance']
+        .map(q => `<button type="button" onclick="$('inp').value=this.textContent;send()">${q}</button>`).join('')
+    : '';
+  await loadMessages();
+  startPolling();
+  if (dossierRef && patient && !$('inp').value)
+    $('inp').value = `Bonjour Docteur, je viens d’envoyer mon pré-diagnostic${dossierRef.specialite ? ' (' + dossierRef.specialite + ')' : ''}, dossier n° ${dossierRef.id}. Pouvez-vous le regarder ?`;
+  $('inp').focus();
+  window.scrollTo({ top: 0 });
+}
+
+function showList() {
+  conversationId = null; conversation = null;
+  stopPolling();
+  history.replaceState(null, '', 'teleconsultation.html');
+  $('view-chat').hidden = true;
+  $('view-list').hidden = false;
+  loadConversations();
+}
+
+function renderMessages(messages) {
+  const signature = messages.map(m => `${m.id}:${m.lu ? 1 : 0}`).join(',');
+  if (signature === lastSignature) return;
+  lastSignature = signature;
+  const box = $('msgs');
+  const enBas = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  box.replaceChildren();
+  const intro = document.createElement('div');
+  intro.className = 'sys';
+  intro.textContent = 'Échange privé et enregistré dans votre dossier. En cas d’urgence vitale, utilisez la page Urgence.';
+  box.appendChild(intro);
+  let jour = null;
+  const dernierMien = [...messages].reverse().find(m => m.expediteurId === user.id && m.genre !== 'appel');
+  for (const m of messages) {
+    const j = new Date(m.creeLe).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+    if (j !== jour) { jour = j; const s = document.createElement('div'); s.className = 'sys'; s.textContent = j.charAt(0).toUpperCase() + j.slice(1); box.appendChild(s); }
+    const mine = m.expediteurId === user.id;
+    if (m.genre === 'appel') {
+      // Journal d'appel : ligne centrée, rouge si manqué / sans réponse pour moi
+      const rate = /manqué|sans réponse|refusé|interrompu/.test(m.contenu);
+      const ligne = document.createElement('div');
+      ligne.className = 'msg-appel' + (rate && !mine ? ' manque' : '');
+      const heure = new Date(m.creeLe).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+      ligne.innerHTML = `${icon(rate ? 'phone-missed' : (m.contenu.startsWith('Appel vidéo') ? 'video' : 'phone'))}<span></span>`;
+      ligne.querySelector('span').textContent = `${m.contenu} · ${mine ? 'sortant' : 'entrant'} · ${heure}`;
+      box.appendChild(ligne);
+      continue;
+    }
+    const row = document.createElement('div');
+    row.className = 'msg' + (mine ? ' me' : '');
+    const avatar = document.createElement('span');
+    avatar.className = 'avatar';
+    avatar.textContent = initials(m.expediteur);
+    const bubble = document.createElement('div');
+    bubble.className = 'bubble';
+    const text = document.createElement('span');
+    text.textContent = m.contenu;
+    const time = document.createElement('time');
+    time.textContent = new Date(m.creeLe).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    if (mine && m === dernierMien) {
+      const st = document.createElement('span');
+      st.className = 'msg-status' + (m.lu ? ' lu' : '');
+      st.innerHTML = m.lu ? `${icon('check-double')} Lu` : `${icon('check')} Envoyé`;
+      time.appendChild(st);
+    }
+    if (m.fichier) {
+      const f = m.fichier, chemin = `/conversations/${conversationId}/messages/${m.id}/fichier`;
+      if (f.type.startsWith('image/')) {
+        const img = document.createElement('img');
+        img.className = 'msg-photo'; img.alt = f.nom; img.loading = 'lazy';
+        DX_API.blobUrl(chemin).then(u => { img.src = u; img.onclick = () => window.open(u, '_blank', 'noopener'); }).catch(() => { img.alt = 'Photo indisponible'; });
+        bubble.append(img);
+      } else {
+        const doc = document.createElement('button');
+        doc.type = 'button'; doc.className = 'msg-doc';
+        doc.innerHTML = `${icon('file')}<span><b></b><small>PDF · ${Math.max(1, Math.round(f.taille / 1024))} Ko · Ouvrir</small></span>`;
+        doc.querySelector('b').textContent = f.nom;
+        doc.onclick = () => DX_API.download(chemin, f.nom).catch(e => toast(e.message, 'alert'));
+        bubble.append(doc);
+      }
+    }
+    if (!m.fichier || m.contenu !== m.fichier.nom) bubble.append(text);
+    const ref = !patient && m.contenu.match(/dossier n° (\d+)/);
+    if (ref) {
+      const lien = document.createElement('a');
+      lien.className = 'text-link';
+      lien.style.cssText = 'display:inline-flex;gap:4px;align-items:center;margin-top:6px;font-size:12.5px';
+      lien.href = 'forum.html?id=' + ref[1];
+      lien.innerHTML = `${icon('file', 'ico-sm')} Ouvrir le dossier n° ${ref[1]}`;
+      bubble.append(lien);
+    }
+    bubble.append(time);
+    row.append(avatar, bubble);
+    box.appendChild(row);
+  }
+  if (enBas || !box.dataset.vu) { box.scrollTop = box.scrollHeight; box.dataset.vu = '1'; }
+}
+
+let chargementMessages = false;
+async function loadMessages() {
+  if (!conversationId || chargementMessages) return;
+  chargementMessages = true;
+  const demandee = conversationId;
+  try {
+    const messages = await DX_API.get(`/conversations/${demandee}/messages`);
+    if (demandee === conversationId) renderMessages(messages);
+    DX_NOTIF.refresh();
+  } catch (e) {
+    if (demandee === conversationId) { stopPolling(); toast(e.message, 'alert'); }
+  } finally { chargementMessages = false; }
+}
+
+async function send(e) {
+  e?.preventDefault();
+  const inp = $('inp');
+  const text = inp.value.trim();
+  if (!text || !conversationId) return;
+  inp.disabled = true;
+  try {
+    await DX_API.post(`/conversations/${conversationId}/messages`, { contenu: text });
+    inp.value = '';
+    if (dossierRef) { dossierRef = null; $('dossier-notice')?.remove(); }
+    await loadMessages();
+    $('msgs').scrollTop = $('msgs').scrollHeight;
+  } catch (err) { toast(err.message, 'alert'); }
+  finally { inp.disabled = false; inp.focus(); }
+}
+
+/* ── Pièces jointes : photo d'une lésion, d'une dent, de la gorge… ou PDF (analyses) ── */
+async function preparerImage(f) {
+  // Réduit les grandes photos (≤ 1600 px, JPEG) pour un envoi rapide sur réseau mobile
+  if (!f.type.startsWith('image/') || f.size < 600 * 1024) return f;
+  const img = await createImageBitmap(f).catch(() => null);
+  if (!img) return f;
+  const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  const b = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+  return b ? new File([b], f.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' }) : f;
+}
+async function envoyerFichier(fichier) {
+  if (!fichier || !conversationId) return;
+  const types = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+  if (!types.includes(fichier.type)) return toast('Envoyez une photo (JPEG, PNG) ou un PDF.', 'alert');
+  const f = await preparerImage(fichier);
+  if (f.size > 5 * 1024 * 1024) return toast('Fichier trop lourd (5 Mo au plus).', 'alert');
+  const donnees = await new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = ko; r.readAsDataURL(f); });
+  const texte = $('inp').value.trim();
+  $('btn-joindre').disabled = $('btn-photo').disabled = true;
+  toast(f.type === 'application/pdf' ? 'Envoi du document…' : 'Envoi de la photo…', 'info', { duree: 1500 });
+  try {
+    await DX_API.post(`/conversations/${conversationId}/fichiers`, { nom: f.name, type: f.type, donnees, texte });
+    $('inp').value = '';
+    await loadMessages();
+    $('msgs').scrollTop = $('msgs').scrollHeight;
+  } catch (err) { toast(err.message, 'alert'); }
+  finally { $('btn-joindre').disabled = $('btn-photo').disabled = false; }
+}
+$('btn-joindre').addEventListener('click', () => $('fichier').click());
+$('fichier').addEventListener('change', e => { envoyerFichier(e.target.files[0]); e.target.value = ''; });
+$('btn-photo').hidden = !DX_CAMERA.disponible();
+$('btn-photo').addEventListener('click', async () => { const f = await DX_CAMERA.prendre({ face: 'environment' }); if (f) envoyerFichier(f); });
+
+/* ── Disponibilité des médecins en temps réel (consultation en cours, urgence, hors ligne…) ── */
+function majCompteurDispo() {
+  if (!patient) return;
+  const n = DOCS.filter(d => d.disponibilite === 'now').length;
+  $('online-ct').textContent = n ? `${n} disponible${n > 1 ? 's' : ''} maintenant` : 'Aucun médecin disponible maintenant';
+  $('online-ct').className = 'badge ' + (n ? 'badge-green' : 'badge-gray');
+}
+window.addEventListener('dx:presence', e => {
+  const p = e.detail, d = DOCS.find(x => x.id === p.medecinId);
+  if (!d) return;
+  d.disponibilite = p.disponibilite; d.attente = p.libelle; d.statut = p.statut;
+  majCompteurDispo();
+  if (!$('view-list').hidden) renderDocs();
+  if (conversation && conversation.medecinId === d.id) {
+    const st = $('chat-head').querySelector('[data-presence]');
+    if (st) { st.textContent = d.attente; st.className = 'presence presence-' + d.statut; }
+  }
+});
+
+/* Temps réel : le flux signale chaque nouveau message ; interrogation lente seulement si le flux est coupé */
+function startPolling() {
+  stopPolling();
+  polling = setInterval(() => { if (!DX_LIVE.connected() && !document.hidden) loadMessages(); }, 8000);
+}
+function stopPolling() { if (polling) clearInterval(polling); polling = null; }
+
+window.addEventListener('dx:conversation', e => {
+  if (e.detail.conversationId === conversationId) loadMessages();
+  if ($('view-chat').hidden) loadConversations();
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden && conversationId) loadMessages(); });
+// Conversation déjà ouverte à l'écran : pas de toast, les messages sont marqués lus en les affichant
+window.dxHandlesNotification = n => n.type === 'CHAT' && n.referenceId === conversationId && !document.hidden;
+window.addEventListener('dx:open', e => {
+  const id = Number(new URLSearchParams(e.detail.lien.split('?')[1] || '').get('conversation'));
+  if (id) openConversation(id);
+});
+
+async function init() {
+  if (!patient) {
+    $('list-title').textContent = 'Messages des patients';
+    $('list-sub').textContent = 'Les patients qui vous ont écrit, du plus récent au plus ancien.';
+    $('conv-title').textContent = 'Conversations';
+    $('conv-sub').textContent = 'Les échanges non lus apparaissent en bleu.';
+    $('docs-zone').hidden = true;
+    $('online-ct').hidden = true;
+  } else {
+    try { DOCS = await DX_API.get('/medecins'); } catch (e) { toast(e.message, 'alert'); }
+    majCompteurDispo();
+    $('spec-filter').insertAdjacentHTML('beforeend', [...new Set(DOCS.map(d => d.specialite))].sort().map(sp => `<option>${esc(sp)}</option>`).join(''));
+    $('spec-filter').addEventListener('change', e => { specFilter = e.target.value; renderDocs(); });
+    // Arrivée depuis un pré-diagnostic : spécialité présélectionnée, dossier cité dans le 1er message
+    const q = new URLSearchParams(location.search);
+    const sp = q.get('specialite');
+    if (sp && DOCS.some(d => d.specialite === sp)) { specFilter = sp; $('spec-filter').value = sp; }
+    if (q.get('dossier')) {
+      dossierRef = { id: Number(q.get('dossier')), specialite: sp || '' };
+      const n = document.createElement('div');
+      n.className = 'notice notice-info';
+      n.id = 'dossier-notice';
+      n.style.marginBottom = '18px';
+      n.innerHTML = `${icon('check-circle')}<span><b>Dossier n° ${dossierRef.id} transmis aux médecins.</b> Choisissez un médecin${specFilter ? ' en ' + esc(specFilter) : ''} : votre premier message citera ce dossier. Vous pourrez ensuite l’appeler en audio ou en vidéo.</span>`;
+      $('docs-zone').prepend(n);
+      if (sp && !specFilter) n.querySelector('span').insertAdjacentHTML('beforeend', ` Aucun médecin vérifié en ${esc(sp)} pour l’instant : tous les médecins sont affichés.`);
+    }
+    renderFilters();
+    renderDocs();
+  }
+  await loadConversations();
+  const demandee = Number(new URLSearchParams(location.search).get('conversation'));
+  if (demandee) openConversation(demandee);
+}
+if (user) init();
+</script>
+</body>
+</html>

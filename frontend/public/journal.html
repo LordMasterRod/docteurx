@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#0b2545">
+<title>Journal d'audit · Docteur X</title>
+<link rel="icon" type="image/png" href="img/favicon.png">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="stylesheet" href="styles.css?v=4.4.2">
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar" id="sidebar"></aside>
+  <div class="main">
+    <main class="page">
+      <div class="page-head">
+        <div>
+          <p class="eyebrow">Administration</p>
+          <h1>Journal d'audit</h1>
+          <p>Qui a consulté ou modifié quoi, et quand : connexions, dossiers, comptes, urgences. Les entrées ne peuvent être ni modifiées ni supprimées.</p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-secondary" type="button" id="imprimer"><i data-icon="printer" data-cls="ico-sm"></i> Imprimer</button>
+          <button class="btn btn-secondary" type="button" id="export"><i data-icon="download" data-cls="ico-sm"></i> Exporter (CSV)</button>
+        </div>
+      </div>
+
+      <div class="filters-row">
+        <select class="select" id="action" aria-label="Type d'action"></select>
+        <input class="input" type="date" id="depuis" aria-label="Depuis le">
+        <div class="search" style="width:min(300px,100%)">
+          <i data-icon="search" data-cls="ico-sm"></i>
+          <input type="search" id="q" placeholder="Personne, détail…" style="height:40px;font-size:13.5px;padding-left:40px" aria-label="Rechercher">
+        </div>
+        <span class="badge badge-blue" id="cible" hidden></span>
+      </div>
+
+      <section class="card" style="overflow:hidden">
+        <div class="table-wrap">
+          <table class="table journal-table">
+            <thead><tr><th>Date</th><th>Personne</th><th>Action</th><th>Objet</th><th>Détail</th><th>Adresse IP</th></tr></thead>
+            <tbody id="rows"><tr><td colspan="6" class="empty-state">Chargement…</td></tr></tbody>
+          </table>
+        </div>
+        <div class="card-body" style="text-align:center"><button class="btn btn-ghost" type="button" id="more" hidden>Afficher plus</button></div>
+      </section>
+    </main>
+  </div>
+</div>
+<script src="config.js?v=4.4.2"></script>
+<script src="api.js?v=4.4.2"></script>
+<script src="sidebar.js?v=4.4.2"></script>
+<script src="print.js?v=4.4.2"></script>
+<script>
+const user = buildSidebar('journal.html', "Journal d'audit");
+const $ = id => document.getElementById(id);
+const ACTIONS = {
+  connexion: 'Connexion', connexion_echec: 'Connexion refusée', connexion_bloquee: 'Connexion bloquée (trop d\'essais)',
+  mot_de_passe: 'Mot de passe changé', mdp_reinitialise: 'Mot de passe réinitialisé', consentement: 'Consentement données de santé',
+  dossier_consulte: 'Dossiers consultés', photo_consultee: 'Photo de dossier consultée',
+  ordonnance_validee: 'Ordonnance validée', ordonnance_ajustee: 'Ordonnance ajustée',
+  compte_decision: 'Décision compte pro (médecin, pharmacien)', compte_cree: 'Compte créé', compte_suspendu: 'Compte suspendu', compte_reactive: 'Compte réactivé',
+  urgence_consultee: 'Alerte consultée', urgence_prise: 'Alerte prise en charge', urgence_ambulance: 'Ambulance', urgence_cloturee: 'Alerte clôturée',
+  garde: 'Garde', export_journal: 'Export du journal',
+  commande_passee: 'Commande passée', commande_acceptee: 'Commande acceptée', commande_refusee: 'Commande refusée', commande_annulee: 'Commande annulée',
+  commande_remise: 'Commande remise', paiement_initie: 'Paiement demandé', paiement_reussi: 'Paiement reçu', ordonnance_verifiee: 'Ordonnance vérifiée en pharmacie',
+  officine_stock: 'Pharmacie : stock / prix', officine_produit: 'Pharmacie : produit', officine_categorie: 'Pharmacie : catégorie', officine_fiche: 'Pharmacie : fiche',
+};
+const params = new URLSearchParams(location.search);
+const cible = params.get('cibleType') && params.get('cibleId') ? { type: params.get('cibleType'), id: params.get('cibleId') } : null;
+let dernier = null, minuteur = null, affichees = [];
+
+$('action').innerHTML = '<option value="">Toutes les actions</option>' +
+  Object.entries(ACTIONS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
+if (cible) {
+  $('cible').hidden = false;
+  $('cible').innerHTML = `${esc(cible.type)} n° ${esc(cible.id)} <a href="journal.html" class="text-link" style="margin-left:6px" aria-label="Retirer le filtre">✕</a>`;
+}
+
+function lien(e) {
+  if (e.cibleType === 'urgence') return `<a class="text-link" href="urgences.html?id=${e.cibleId}">Alerte n° ${e.cibleId}</a>`;
+  if (e.cibleType === 'compte') return `<a class="text-link" href="utilisateurs.html?id=${e.cibleId}">Compte n° ${e.cibleId}</a>`;
+  if (e.cibleType === 'ordonnance') return `Ordonnance n° ${e.cibleId}`;
+  if (e.cibleType === 'forum') return 'Forum des ordonnances';
+  if (e.cibleType === 'dossiers') return 'Dossiers patients';
+  return e.cibleType ? `${esc(e.cibleType)}${e.cibleId ? ' n° ' + e.cibleId : ''}` : '—';
+}
+
+function filtres() {
+  const p = new URLSearchParams();
+  if ($('action').value) p.set('action', $('action').value);
+  if ($('depuis').value) p.set('depuis', $('depuis').value);
+  if ($('q').value.trim()) p.set('q', $('q').value.trim());
+  if (cible) { p.set('cibleType', cible.type); p.set('cibleId', cible.id); }
+  return p;
+}
+
+async function load(suite = false) {
+  const p = filtres();
+  p.set('limite', '100');
+  if (suite && dernier) p.set('avant', dernier);
+  try {
+    const lignes = await DX_API.get('/admin/journal?' + p);
+    affichees = suite ? affichees.concat(lignes) : lignes;
+    const html = lignes.map(e => `<tr>
+      <td class="mono" style="white-space:nowrap">${new Date(e.quand).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'medium' })}</td>
+      <td>${e.acteur ? `${esc(e.acteur)}<br><small class="muted">${ROLE_LABEL[e.role] || esc(e.role || '')}</small>` : '<span class="muted">Anonyme</span>'}</td>
+      <td>${ACTIONS[e.action] || esc(e.action)}</td>
+      <td>${lien(e)}</td>
+      <td>${esc(e.detail || '')}</td>
+      <td class="mono">${esc(e.ip || '')}</td></tr>`).join('');
+    if (suite) $('rows').insertAdjacentHTML('beforeend', html);
+    else $('rows').innerHTML = html || '<tr><td colspan="6" class="empty-state">Aucune entrée.</td></tr>';
+    dernier = lignes.length ? lignes[lignes.length - 1].id : dernier;
+    $('more').hidden = lignes.length < 100;
+  } catch (e) { $('rows').innerHTML = `<tr><td colspan="6" class="empty-state">${esc(e.message)}</td></tr>`; }
+}
+
+$('action').addEventListener('change', () => load());
+$('depuis').addEventListener('change', () => load());
+$('q').addEventListener('input', () => { clearTimeout(minuteur); minuteur = setTimeout(() => load(), 250); });
+$('more').addEventListener('click', () => load(true));
+$('imprimer').addEventListener('click', () => {
+  const P = DX_PRINT, a = $('action');
+  P.imprimer({
+    titre: "Journal d'audit", fichier: `Journal d'audit ${new Date().toISOString().slice(0, 10)}`,
+    sousTitre: [a.value ? a.options[a.selectedIndex].text : 'Toutes les actions', $('depuis').value ? 'depuis le ' + $('depuis').value : '',
+      $('q').value.trim() ? 'recherche « ' + $('q').value.trim() + ' »' : '', affichees.length + ' entrée(s)'].filter(Boolean).join(' · '),
+    corps: P.tableau([{ titre: 'Date' }, { titre: 'Personne' }, { titre: 'Action' }, { titre: 'Objet' }, { titre: 'Détail' }, { titre: 'IP' }],
+      affichees.map(e => [P.date(e.quand), (e.acteur || 'Anonyme') + (e.role ? ' (' + (ROLE_LABEL[e.role] || e.role) + ')' : ''), ACTIONS[e.action] || e.action,
+        e.cibleType ? e.cibleType + (e.cibleId ? ' n° ' + e.cibleId : '') : '', e.detail || '', e.ip || ''])),
+  });
+});
+$('export').addEventListener('click', async () => {
+  const p = filtres(); p.delete('cibleType'); p.delete('cibleId');
+  try { await DX_API.download('/admin/journal.csv?' + p, `journal-audit-${new Date().toISOString().slice(0, 10)}.csv`); toast('Export téléchargé.'); }
+  catch (e) { toast(e.message, 'alert'); }
+});
+if (user) load();
+</script>
+</body>
+</html>

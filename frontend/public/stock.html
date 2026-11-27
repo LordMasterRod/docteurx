@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#0b2545">
+<title>Stock · Docteur X</title>
+<link rel="icon" type="image/png" href="img/favicon.png">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="stylesheet" href="styles.css?v=4.4.2">
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar" id="sidebar"></aside>
+  <div class="main">
+    <main class="page">
+      <div class="page-head">
+        <div>
+          <p class="eyebrow">Espace pharmacien</p>
+          <h1>Stock</h1>
+          <p>Les patients voient vos prix et votre stock en direct. Chaque entrée, sortie, inventaire et vente est tracé dans les mouvements.</p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-secondary" type="button" id="print-inv"><i data-icon="printer" data-cls="ico-sm"></i> Fiche d'inventaire</button>
+        </div>
+      </div>
+
+      <div class="kpis" id="stats"></div>
+
+      <div class="chips" id="tabs" role="tablist" style="margin:18px 0">
+        <button class="chip active" type="button" role="tab" data-tab="stock">Stock et prix</button>
+        <button class="chip" type="button" role="tab" data-tab="mouvements">Mouvements</button>
+      </div>
+
+      <section class="card" style="overflow:hidden" id="tab-stock" aria-label="Stock et prix">
+        <div class="card-head" style="flex-wrap:wrap;gap:10px">
+          <div class="filters-row" style="margin:0">
+            <div class="search" style="width:min(260px,100%)"><i data-icon="search" data-cls="ico-sm"></i>
+              <input type="search" id="q" placeholder="Rechercher" style="height:38px;font-size:13.5px;padding-left:40px" aria-label="Rechercher un produit"></div>
+            <select class="select" id="f-cat" aria-label="Catégorie"><option value="">Toutes les catégories</option></select>
+            <select class="select" id="f-etat" aria-label="État du stock">
+              <option value="">Tout le catalogue</option>
+              <option value="ref">Référencés</option>
+              <option value="faible">Stock faible (moins de 5)</option>
+              <option value="rupture">En rupture</option>
+              <option value="nonref">Non référencés</option>
+              <option value="import">Spécialités étrangères (importation)</option>
+            </select>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="table stock-table">
+            <thead><tr><th>Produit</th><th>Prix (FC)</th><th>Stock</th><th>Si rupture : délai</th><th title="Spécialité étrangère, non disponible au pays : commandable sans stock, livrée sous ce délai">Importation (jours)</th><th></th></tr></thead>
+            <tbody id="rows"><tr><td colspan="6" class="empty-state">Chargement…</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card" style="overflow:hidden" id="tab-mouvements" hidden aria-label="Mouvements de stock">
+        <div class="card-head" style="flex-wrap:wrap;gap:10px">
+          <div class="filters-row" style="margin:0">
+            <select class="select" id="m-type" aria-label="Type de mouvement">
+              <option value="">Tous les mouvements</option>
+              <option value="entree">Entrées</option><option value="sortie">Sorties</option><option value="inventaire">Inventaires</option>
+              <option value="vente">Ventes</option><option value="retour">Retours (annulations)</option><option value="referencement">Référencements</option>
+            </select>
+            <span class="badge badge-blue" id="m-produit" hidden></span>
+          </div>
+          <button class="btn btn-ghost btn-sm" type="button" id="print-mvt"><i data-icon="printer" data-cls="ico-sm"></i> Imprimer</button>
+        </div>
+        <div class="table-wrap">
+          <table class="table">
+            <thead><tr><th>Date</th><th>Produit</th><th>Mouvement</th><th class="num">Quantité</th><th class="num">Stock après</th><th>Motif</th><th>Par</th></tr></thead>
+            <tbody id="m-rows"><tr><td colspan="7" class="empty-state">Chargement…</td></tr></tbody>
+          </table>
+        </div>
+        <div class="card-body" style="text-align:center"><button class="btn btn-ghost" type="button" id="m-more" hidden>Afficher plus</button></div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="adj-modal" role="dialog" aria-modal="true" aria-labelledby="adj-title">
+  <div class="modal" style="max-width:560px;max-height:92vh;display:flex;flex-direction:column">
+    <div class="modal-head"><h3 id="adj-title">Ajuster le stock</h3><button class="icon-btn" type="button" data-close aria-label="Fermer"><i data-icon="x"></i></button></div>
+    <form id="adj-form" style="display:flex;flex-direction:column;min-height:0">
+      <div class="modal-body" style="display:grid;gap:14px;overflow:auto">
+        <p style="margin:0"><strong id="adj-nom"></strong><br><span class="muted">Stock actuel : <b id="adj-stock"></b></span></p>
+        <div class="seg" role="radiogroup" aria-label="Type de mouvement">
+          <label><input type="radio" name="adj-type" value="entree" checked> <span>Entrée (réception)</span></label>
+          <label><input type="radio" name="adj-type" value="sortie"> <span>Sortie (perte, casse…)</span></label>
+          <label><input type="radio" name="adj-type" value="inventaire"> <span>Inventaire (stock compté)</span></label>
+        </div>
+        <div class="grid-2-eq">
+          <div><label class="label" for="adj-q" id="adj-q-lbl">Quantité reçue</label><input class="input" id="adj-q" type="number" min="0" max="100000" step="1" required></div>
+          <div><label class="label" for="adj-motif-pre">Motif</label>
+            <select class="select" id="adj-motif-pre"></select></div>
+        </div>
+        <div><label class="label" for="adj-motif">Précision (facultatif)</label><input class="input" id="adj-motif" maxlength="150" placeholder="Fournisseur, n° de lot, bon de livraison…"></div>
+        <p class="hint" id="adj-apercu" style="margin:0"></p>
+        <div>
+          <p class="label" style="margin-bottom:6px">Derniers mouvements</p>
+          <ul class="mvt-list" id="adj-hist"><li class="muted">Chargement…</li></ul>
+        </div>
+      </div>
+      <div class="modal-foot"><button class="btn btn-ghost" type="button" data-close>Annuler</button><button class="btn btn-primary" type="submit" id="adj-ok">Enregistrer le mouvement</button></div>
+    </form>
+  </div>
+</div>
+
+<script src="config.js?v=4.4.2"></script>
+<script src="api.js?v=4.4.2"></script>
+<script src="sidebar.js?v=4.4.2"></script>
+<script src="print.js?v=4.4.2"></script>
+<script>
+const user = buildSidebar('stock.html', 'Stock');
+const $ = id => document.getElementById(id);
+let stock = [], officine = null, courant = null, mouvements = [], filtreProduit = null;
+
+const TYPES = { entree: 'Entrée', sortie: 'Sortie', inventaire: 'Inventaire', vente: 'Vente', retour: 'Retour', referencement: 'Référencement' };
+const MOTIFS = {
+  entree: ['Livraison fournisseur', 'Retour client', 'Transfert reçu', 'Autre'],
+  sortie: ['Produit périmé', 'Cassé ou endommagé', 'Perdu ou volé', 'Usage interne', 'Rappel de lot', 'Autre'],
+  inventaire: ['Inventaire périodique', 'Contrôle ponctuel', 'Correction d\'erreur', 'Autre'],
+};
+
+function ouvrir(id) { $(id).classList.add('show'); hydrateIcons(); }
+function fermer(id) { $(id).classList.remove('show'); }
+document.querySelectorAll('.modal-backdrop').forEach(m => m.addEventListener('click', e => {
+  if (e.target === m || e.target.closest('[data-close]')) fermer(m.id);
+}));
+
+function stats() {
+  const ref = stock.filter(s => s.referencee);
+  const val = ref.reduce((t, s) => t + (s.prix || 0) * s.stock, 0);
+  $('stats').innerHTML = [
+    ['box', 'tone-blue', ref.length, 'produits référencés'],
+    ['alert', 'tone-amber', ref.filter(s => s.stock > 0 && s.stock < 5).length, 'stock faible (< 5)'],
+    ['x', 'tone-red', ref.filter(s => s.stock === 0).length, 'en rupture'],
+    ['tag', 'tone-green', fc(val), 'valeur du stock (prix de vente)'],
+  ].map(([i, t, v, l]) => `<div class="kpi"><span class="tile-ico ${t}">${icon(i, 'ico-sm')}</span><div><b>${v}</b><small>${l}</small></div></div>`).join('');
+}
+
+function filtres() {
+  const q = $('q').value.trim().toLowerCase(), cat = $('f-cat').value, etat = $('f-etat').value;
+  return stock.filter(s => (!q || s.medicament.toLowerCase().includes(q) || s.categorie.toLowerCase().includes(q))
+    && (!cat || s.categorie === cat)
+    && (!etat || (etat === 'ref' && s.referencee) || (etat === 'nonref' && !s.referencee)
+      || (etat === 'faible' && s.referencee && s.stock > 0 && s.stock < 5) || (etat === 'rupture' && s.referencee && s.stock === 0) || (etat === 'import' && !!s.importJours)));
+}
+
+function renderStock() {
+  $('rows').innerHTML = filtres().map(s => `<tr data-id="${s.medicamentId}" class="${s.referencee ? '' : 'unref'}">
+      <td><strong>${esc(s.medicament)}</strong>${s.propre ? ' <span class="badge badge-gold">Produit maison</span>' : ''}${s.importJours ? ` <span class="badge badge-violet">Importation · ${s.importJours} j</span>` : ''}<br>
+        <small class="muted">${esc(s.categorie)}${s.forme ? ' · ' + esc(s.forme) : ''}${s.surOrdonnance ? ' · sur ordonnance' : ''}</small></td>
+      <td><input class="input" type="number" min="50" step="50" data-f="prix" value="${s.prix ?? ''}" placeholder="—" aria-label="Prix de ${esc(s.medicament)}"></td>
+      <td>${s.referencee
+        ? `<input type="hidden" data-f="stock" value="${s.stock}"><span class="stock-val ${s.stock === 0 ? 'zero' : s.stock < 5 ? 'low' : ''}">${s.stock}</span>`
+        : `<input class="input" type="number" min="0" step="1" data-f="stock" value="" placeholder="0" aria-label="Stock initial de ${esc(s.medicament)}">`}</td>
+      <td><input class="input" data-f="delai" maxlength="60" value="${esc(s.delai || '')}" placeholder="ex. 3 jours" aria-label="Délai de ${esc(s.medicament)}"></td>
+      <td><input class="input input-court" type="number" min="0" max="120" step="1" data-f="import" value="${s.importJours ?? ''}" placeholder="—" aria-label="Délai d'importation de ${esc(s.medicament)} en jours"></td>
+      <td class="row-actions">
+        <button class="btn btn-secondary btn-sm" type="button" data-save>${s.referencee ? 'Enregistrer' : 'Référencer'}</button>
+        ${s.referencee ? `<button class="btn btn-primary btn-sm" type="button" data-adj>Ajuster</button>
+          <button class="icon-btn" type="button" data-hist title="Historique" aria-label="Historique de ${esc(s.medicament)}">${icon('history', 'ico-sm')}</button>
+          ${s.propre ? '' : `<button class="icon-btn" type="button" data-retirer title="Ne plus vendre" aria-label="Ne plus vendre ${esc(s.medicament)}">${icon('trash', 'ico-sm')}</button>`}` : ''}
+      </td></tr>`).join('')
+    || '<tr><td colspan="6" class="empty-state">Aucun produit pour ces filtres.</td></tr>';
+}
+
+async function load() {
+  try {
+    const [o, s] = await Promise.all([DX_API.get('/officine'), DX_API.get('/officine/stock')]);
+    officine = o; stock = s;
+    const cats = [...new Set(stock.map(x => x.categorie))].sort((a, b) => a.localeCompare(b, 'fr'));
+    const v = $('f-cat').value;
+    $('f-cat').innerHTML = '<option value="">Toutes les catégories</option>' + cats.map(c => `<option>${esc(c)}</option>`).join('');
+    $('f-cat').value = cats.includes(v) ? v : '';
+    stats(); renderStock();
+  } catch (e) { toast(e.message, 'alert'); }
+}
+
+function remplacer(r) { stock = stock.map(s => s.medicamentId === r.medicamentId ? r : s); stats(); renderStock(); }
+
+$('rows').addEventListener('click', async e => {
+  const tr = e.target.closest('tr[data-id]');
+  if (!tr) return;
+  const id = Number(tr.dataset.id), s = stock.find(x => x.medicamentId === id);
+  if (e.target.closest('[data-adj]')) return ouvrirAjustement(s);
+  if (e.target.closest('[data-hist]')) { filtreProduit = s; montrerOnglet('mouvements'); return; }
+  if (e.target.closest('[data-retirer]')) {
+    if (!await confirmer(`Ne plus vendre ${s.medicament} ?`, { detail: `Il disparaît de votre catalogue (stock actuel : ${s.stock}). Vous pourrez le référencer à nouveau.`, ok: 'Retirer de la vente', danger: true })) return;
+    try { await DX_API.del('/officine/stock/' + id); toast(`${s.medicament} retiré de la vente.`); load(); }
+    catch (err) { toast(err.message, 'alert'); }
+    return;
+  }
+  const b = e.target.closest('[data-save]');
+  if (!b) return;
+  const v = f => tr.querySelector(`[data-f=${f}]`).value;
+  b.disabled = true;
+  try {
+    const r = await DX_API.put('/officine/stock', { medicamentId: id, prix: Number(v('prix')) || null,
+      stock: Number(v('stock')) || 0, delai: v('delai'), importJours: Number(v('import')) || null });
+    remplacer(r);
+    toast(`${r.medicament} : ${fc(r.prix)}, ${r.stock} en stock.`);
+  } catch (err) { toast(err.message, 'alert'); b.disabled = false; }
+});
+$('rows').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('input')) e.target.closest('tr').querySelector('[data-save]').click(); });
+['q', 'f-cat', 'f-etat'].forEach(id => $(id).addEventListener('input', renderStock));
+
+/* ── Ajustement ── */
+function typeAdj() { return document.querySelector('input[name=adj-type]:checked').value; }
+function majFormulaire() {
+  const t = typeAdj();
+  $('adj-q-lbl').textContent = t === 'entree' ? 'Quantité reçue' : t === 'sortie' ? 'Quantité sortie' : 'Stock compté';
+  $('adj-q').min = t === 'inventaire' ? 0 : 1;
+  $('adj-motif-pre').innerHTML = MOTIFS[t].map(m => `<option>${m}</option>`).join('');
+  apercu();
+}
+function apercu() {
+  const q = Number($('adj-q').value), t = typeAdj(), avant = courant?.stock ?? 0;
+  if ($('adj-q').value === '') { $('adj-apercu').textContent = ''; return; }
+  const apres = t === 'entree' ? avant + q : t === 'sortie' ? avant - q : q;
+  $('adj-apercu').innerHTML = apres < 0 ? `<span class="text-danger">Sortie impossible : ${avant} en stock.</span>`
+    : `Stock après le mouvement : <b>${apres}</b> (${apres - avant >= 0 ? '+' : ''}${apres - avant}).`;
+}
+async function ouvrirAjustement(s) {
+  courant = s;
+  $('adj-nom').textContent = s.medicament; $('adj-stock').textContent = s.stock;
+  $('adj-form').reset(); majFormulaire();
+  ouvrir('adj-modal');
+  setTimeout(() => $('adj-q').focus(), 50);
+  $('adj-hist').innerHTML = '<li class="muted">Chargement…</li>';
+  try {
+    const l = await DX_API.get(`/officine/mouvements?medicamentId=${s.medicamentId}&limite=6`);
+    $('adj-hist').innerHTML = l.map(ligneHist).join('') || '<li class="muted">Aucun mouvement.</li>';
+  } catch { $('adj-hist').innerHTML = '<li class="muted">Historique indisponible.</li>'; }
+}
+const ligneHist = m => `<li><span>${new Date(m.quand).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}</span>
+  <span>${TYPES[m.type] || m.type}${m.motif ? ' · ' + esc(m.motif) : ''}</span>
+  <b class="${m.quantite < 0 ? 'text-danger' : 'text-success'}">${m.quantite > 0 ? '+' : ''}${m.quantite}</b><span class="muted">→ ${m.stockApres}</span></li>`;
+document.querySelectorAll('input[name=adj-type]').forEach(r => r.addEventListener('change', majFormulaire));
+$('adj-q').addEventListener('input', apercu);
+$('adj-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const pre = $('adj-motif-pre').value, precision = $('adj-motif').value.trim();
+  const motif = pre === 'Autre' ? precision || 'Autre' : precision ? `${pre} · ${precision}` : pre;
+  $('adj-ok').disabled = true;
+  try {
+    const r = await DX_API.post(`/officine/stock/${courant.medicamentId}/mouvements`, { type: typeAdj(), quantite: Number($('adj-q').value), motif });
+    fermer('adj-modal'); remplacer(r);
+    toast(`${r.medicament} : ${r.stock} en stock.`);
+    if (!$('tab-mouvements').hidden) chargerMouvements();
+  } catch (err) { toast(err.message, 'alert'); }
+  finally { $('adj-ok').disabled = false; }
+});
+
+/* ── Mouvements ── */
+function montrerOnglet(t) {
+  $('tabs').querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
+  $('tab-stock').hidden = t !== 'stock'; $('tab-mouvements').hidden = t !== 'mouvements';
+  if (t === 'mouvements') chargerMouvements();
+}
+$('tabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (b) montrerOnglet(b.dataset.tab); });
+
+async function chargerMouvements(suite = false) {
+  const p = new URLSearchParams({ limite: '100' });
+  if ($('m-type').value) p.set('type', $('m-type').value);
+  if (filtreProduit) p.set('medicamentId', filtreProduit.medicamentId);
+  if (suite && mouvements.length) p.set('avant', mouvements[mouvements.length - 1].id);
+  $('m-produit').hidden = !filtreProduit;
+  if (filtreProduit) $('m-produit').innerHTML = `${esc(filtreProduit.medicament)} <a href="#" class="text-link" id="m-tous" style="margin-left:6px" aria-label="Retirer le filtre">✕</a>`;
+  try {
+    const l = await DX_API.get('/officine/mouvements?' + p);
+    mouvements = suite ? mouvements.concat(l) : l;
+    $('m-rows').innerHTML = mouvements.map(m => `<tr>
+      <td class="mono" style="white-space:nowrap">${new Date(m.quand).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}</td>
+      <td>${esc(m.medicament)}</td>
+      <td><span class="badge mvt-${m.type}">${TYPES[m.type] || esc(m.type)}</span></td>
+      <td class="num ${m.quantite < 0 ? 'text-danger' : 'text-success'}"><b>${m.quantite > 0 ? '+' : ''}${m.quantite}</b></td>
+      <td class="num">${m.stockApres}</td>
+      <td>${esc(m.motif || '')}${m.commandeId ? ` <a class="text-link" href="officine.html?id=${m.commandeId}">Commande n° ${m.commandeId}</a>` : ''}</td>
+      <td>${esc(m.auteur || 'Système')}</td></tr>`).join('') || '<tr><td colspan="7" class="empty-state">Aucun mouvement.</td></tr>';
+    $('m-more').hidden = l.length < 100;
+  } catch (e) { $('m-rows').innerHTML = `<tr><td colspan="7" class="empty-state">${esc(e.message)}</td></tr>`; }
+}
+$('m-type').addEventListener('change', () => chargerMouvements());
+$('m-more').addEventListener('click', () => chargerMouvements(true));
+$('m-produit').addEventListener('click', e => { if (e.target.id === 'm-tous') { e.preventDefault(); filtreProduit = null; chargerMouvements(); } });
+
+/* ── Impression ── */
+$('print-inv').addEventListener('click', () => {
+  const P = DX_PRINT, l = stock.filter(s => s.referencee);
+  P.imprimer({
+    titre: "Fiche d'inventaire", sousTitre: `${officine?.nom || ''} · ${l.length} produit(s) référencé(s)`,
+    fichier: `Inventaire ${officine?.nom || ''} ${new Date().toISOString().slice(0, 10)}`,
+    corps: P.tableau([{ titre: 'Produit' }, { titre: 'Catégorie' }, { titre: 'Prix', num: true }, { titre: 'Stock théorique', num: true }, { titre: 'Stock compté', num: true }, { titre: 'Écart', num: true }],
+      l.map(s => [s.medicament, s.categorie, P.fc(s.prix), s.stock, '', '']),
+      ['Valeur du stock', '', '', P.fc(l.reduce((t, s) => t + (s.prix || 0) * s.stock, 0)), '', ''])
+      + '<div class="signature"><div>Inventaire réalisé par (nom, date, signature)</div></div>',
+  });
+});
+$('print-mvt').addEventListener('click', () => {
+  const P = DX_PRINT;
+  P.imprimer({
+    titre: 'Mouvements de stock', fichier: `Mouvements de stock ${new Date().toISOString().slice(0, 10)}`,
+    sousTitre: `${officine?.nom || ''}${filtreProduit ? ' · ' + filtreProduit.medicament : ''}${$('m-type').value ? ' · ' + TYPES[$('m-type').value] : ''}`,
+    corps: P.tableau([{ titre: 'Date' }, { titre: 'Produit' }, { titre: 'Mouvement' }, { titre: 'Qté', num: true }, { titre: 'Stock après', num: true }, { titre: 'Motif' }, { titre: 'Par' }],
+      mouvements.map(m => [P.date(m.quand), m.medicament, TYPES[m.type] || m.type, (m.quantite > 0 ? '+' : '') + m.quantite, m.stockApres,
+        (m.motif || '') + (m.commandeId ? ' (commande n° ' + m.commandeId + ')' : ''), m.auteur || 'Système'])),
+  });
+});
+
+window.addEventListener('dx:compte', load);
+if (user) load();
+</script>
+</body>
+</html>

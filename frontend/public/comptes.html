@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#0b2545">
+<title>Comptes pros · Docteur X</title>
+<link rel="icon" type="image/png" href="img/favicon.png">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="stylesheet" href="styles.css?v=4.4.2">
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar" id="sidebar"></aside>
+  <div class="main">
+    <main class="page">
+      <div class="page-head">
+        <div>
+          <p class="eyebrow" id="eyebrow">Administration</p>
+          <h1>Comptes professionnels</h1>
+          <p>Vérifiez le numéro d'inscription à l'Ordre (médecins, pharmaciens) avant d'autoriser un professionnel à exercer sur la plateforme.</p>
+        </div>
+        <span class="badge badge-amber" id="pending-ct"></span>
+      </div>
+
+      <div class="row-between" style="margin-bottom:16px;flex-wrap:wrap;gap:12px">
+        <div class="chips" id="filters" role="group" aria-label="Filtrer par statut"></div>
+        <div class="search" style="width:min(320px,100%)">
+          <i data-icon="search" data-cls="ico-sm"></i>
+          <input type="search" id="q" placeholder="Nom, e-mail ou numéro d'Ordre" style="height:40px;font-size:13.5px;padding-left:40px" aria-label="Rechercher un compte">
+        </div>
+      </div>
+
+      <div class="split">
+        <section class="card" style="overflow:hidden" aria-label="Liste des comptes">
+          <div id="queue"><p class="empty-state">Chargement…</p></div>
+        </section>
+        <section class="card" id="detail" aria-live="polite">
+          <div class="empty"><h3>Sélectionnez un compte</h3><p>Le détail et les décisions apparaissent ici.</p></div>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+<script src="config.js?v=4.4.2"></script>
+<script src="api.js?v=4.4.2"></script>
+<script src="sidebar.js?v=4.4.2"></script>
+<script src="print.js?v=4.4.2"></script>
+<script>
+const user = buildSidebar('comptes.html', 'Comptes pros');
+if (user?.role === 'controleur') document.getElementById('eyebrow').textContent = 'Autorité de contrôle';
+const STATUTS = {
+  en_attente: ['badge-amber', 'En attente'], actif: ['badge-green', 'Actif'],
+  refuse: ['badge-red', 'Refusé'], suspendu: ['badge-gray', 'Suspendu'],
+};
+const ACTIONS = {
+  soumission: ['wait', 'Demande soumise'], approbation: ['ok', 'Approuvé'], refus: ['ko', 'Refusé'],
+  suspension: ['ko', 'Suspendu'], reactivation: ['ok', 'Réactivé'], modification_ordre: ['wait', 'Numéro d\'Ordre modifié'],
+};
+let filtre = 'en_attente', comptes = [], selection = Number(new URLSearchParams(location.search).get('id')) || null;
+const $ = id => document.getElementById(id);
+
+function renderFilters(compteurs) {
+  const F = [['en_attente', 'En attente'], ['actif', 'Actifs'], ['refuse', 'Refusés'], ['suspendu', 'Suspendus'], ['tous', 'Tous']];
+  $('filters').innerHTML = F.map(([k, l]) => `<button class="chip ${filtre === k ? 'active' : ''}" type="button" data-f="${k}">${l}${compteurs && compteurs[k] != null ? `<span class="count">${compteurs[k]}</span>` : ''}</button>`).join('');
+}
+
+async function load() {
+  try {
+    const tous = await DX_API.get('/admin/comptes?statut=tous');
+    const compteurs = { tous: tous.length };
+    for (const c of tous) compteurs[c.statut] = (compteurs[c.statut] || 0) + 1;
+    renderFilters(compteurs);
+    const enAttente = compteurs.en_attente || 0;
+    $('pending-ct').textContent = enAttente ? `${enAttente} demande${enAttente > 1 ? 's' : ''} à vérifier` : 'Aucune demande en attente';
+    $('pending-ct').className = 'badge ' + (enAttente ? 'badge-amber' : 'badge-gray');
+    DX_NOTIF.refresh();
+    const q = $('q').value.trim().toLowerCase();
+    comptes = tous.filter(c => (filtre === 'tous' || c.statut === filtre) &&
+      (!q || `${c.nom} ${c.email} ${c.numeroOrdre || ''}`.toLowerCase().includes(q)));
+    if (selection && !tous.some(c => c.id === selection)) selection = null;
+    if (selection && !comptes.some(c => c.id === selection)) {
+      const s = tous.find(c => c.id === selection);
+      if (s) { filtre = s.statut; return load(); }
+    }
+    renderQueue();
+    if (selection) showDetail(selection);
+  } catch (e) { $('queue').innerHTML = `<p class="empty-state">${esc(e.message)}</p>`; }
+}
+
+function renderQueue() {
+  const el = $('queue');
+  if (!comptes.length) {
+    el.innerHTML = `<div class="empty-state notification-empty">${icon('user-check')}<p>Aucun compte dans cette catégorie.</p></div>`;
+    return;
+  }
+  el.innerHTML = comptes.map(c => {
+    const [cls, lbl] = STATUTS[c.statut];
+    return `<button type="button" class="queue-item ${c.id === selection ? 'selected' : ''}" data-id="${c.id}">
+      <span class="avatar">${esc(initials(c.nom))}</span>
+      <span class="who"><strong>${esc(c.nom)}</strong><small>${c.role === 'pharmacien' ? 'Pharmacien · ' + esc(c.officine || '') : esc(c.specialite || '—')} · <span class="mono">${esc(c.numeroOrdre || 'sans numéro')}</span></small><small>${c.statut === 'en_attente' && c.soumisLe ? 'Soumis ' + ago(c.soumisLe) : 'Inscrit ' + ago(c.creeLe)}</small></span>
+      <span class="badge ${cls}">${lbl}</span>
+    </button>`;
+  }).join('');
+}
+
+/** Fiche de vérification imprimable (dossier de l'autorité de contrôle ou de l'administration). */
+function imprimerFiche(d) {
+  const c = d.compte, P = DX_PRINT, pharma = c.role === 'pharmacien';
+  const date = iso => iso ? new Date(iso).toLocaleString('fr-FR', { dateStyle: 'long', timeStyle: 'short' }) : '—';
+  P.imprimer({
+    titre: 'Fiche de vérification professionnelle', fichier: `Verification ${c.nom} ${c.numeroOrdre || ''}`.trim(),
+    reference: 'Compte n° ' + c.id, sousTitre: `${pharma ? 'Pharmacien' : 'Médecin'} · ${STATUTS[c.statut][1]}`,
+    corps: P.champs([['Nom', c.nom], ["Numéro d'Ordre", c.numeroOrdre || 'Non renseigné'], ['E-mail', c.email], ['Téléphone', c.telephone],
+        ...(pharma ? [['Officine', c.officine], ['Adresse', c.officineAdresse], ["Autorisation d'ouverture", c.autorisation || 'Non renseignée']]
+                   : [['Spécialité', c.specialite], ["Lieu d'exercice", c.lieuExercice]]),
+        ['Inscription', date(c.creeLe)], ['Dernière demande', c.soumisLe ? date(c.soumisLe) : null], ['Statut', STATUTS[c.statut][1]], ['Motif', c.motif]])
+      + '<h2>Historique des décisions</h2>'
+      + P.tableau([{ titre: 'Date' }, { titre: 'Décision' }, { titre: 'Par' }, { titre: 'N° d\'Ordre' }, { titre: 'Motif' }],
+          d.historique.map(h => [date(h.creeLe), (ACTIONS[h.action] || ['', h.action])[1], h.auteur || '', h.numeroOrdre || '', h.motif || '']))
+      + '<div class="signature"><div>Visa de l\'agent vérificateur (nom, date, signature, cachet)</div></div>',
+  });
+}
+
+async function showDetail(id) {
+  selection = id;
+  document.querySelectorAll('.queue-item').forEach(b => b.classList.toggle('selected', Number(b.dataset.id) === id));
+  history.replaceState(null, '', `comptes.html?id=${id}`);
+  let d;
+  try { d = await DX_API.get(`/admin/comptes/${id}`); }
+  catch (e) { $('detail').innerHTML = `<p class="empty-state">${esc(e.message)}</p>`; return; }
+  const c = d.compte;
+  const [cls, lbl] = STATUTS[c.statut];
+  const pharma = c.role === 'pharmacien';
+  const dateLongue = iso => iso ? new Date(iso).toLocaleString('fr-FR', { dateStyle: 'long', timeStyle: 'short' }) : '—';
+  $('detail').innerHTML = `
+    <div class="card-head">
+      <div style="display:flex;gap:12px;align-items:center">
+        <span class="avatar" style="width:44px;height:44px">${esc(initials(c.nom))}</span>
+        <div><h2>${esc(c.nom)}</h2><p>${pharma ? 'Pharmacien · ' + esc(c.officine || 'officine non renseignée') : esc(c.specialite || 'Spécialité non renseignée')}</p></div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center"><span class="badge ${cls}">${lbl}</span>
+        <button class="btn btn-ghost btn-sm" type="button" id="imprimer" title="Imprimer la fiche de vérification">${icon('printer', 'ico-sm')} Imprimer</button></div>
+    </div>
+    <div class="card-body" style="display:grid;gap:20px">
+      <dl class="kv">
+        <dt>Numéro d'Ordre</dt><dd><span class="mono">${esc(c.numeroOrdre || 'Non renseigné')}</span>
+          ${c.numeroOrdre ? `<button class="text-link" type="button" id="copy" style="margin-left:8px;font-size:12.5px">Copier</button>` : ''}</dd>
+        <dt>E-mail</dt><dd>${esc(c.email)}</dd>
+        <dt>Téléphone</dt><dd>${c.telephone ? `<a class="text-link" href="tel:${esc(c.telephone)}">${esc(c.telephone)}</a>` : '—'}</dd>
+        ${pharma ? `<dt>Officine</dt><dd>${esc(c.officine || '—')}<br><small class="muted">${esc(c.officineAdresse || '')}</small></dd>
+        <dt>Autorisation d'ouverture</dt><dd class="mono">${esc(c.autorisation || 'Non renseignée')}</dd>` : `<dt>Lieu d'exercice</dt><dd>${esc(c.lieuExercice || '—')}</dd>`}
+        <dt>Inscription</dt><dd>${dateLongue(c.creeLe)}</dd>
+        ${c.soumisLe ? `<dt>Dernière demande</dt><dd>${dateLongue(c.soumisLe)}</dd>` : ''}
+        ${c.motif ? `<dt>Motif</dt><dd>${esc(c.motif)}</dd>` : ''}
+      </dl>
+      ${c.statut === 'en_attente' ? `
+        <div>
+          <h3 style="font-size:14px;margin-bottom:8px">Contrôles avant approbation</h3>
+          <div style="display:grid;gap:8px" id="checks">
+            <label class="check"><input type="checkbox"> Le numéro figure au tableau de l'Ordre (confirmation écrite de l'Ordre ou carte d'inscription)</label>
+            <label class="check"><input type="checkbox"> Le nom inscrit à l'Ordre correspond à celui du compte</label>
+            ${pharma ? `<label class="check"><input type="checkbox"> Le numéro figure au tableau de l'Ordre des pharmaciens</label>
+            <label class="check"><input type="checkbox"> L'officine dispose d'une autorisation d'ouverture valide à cette adresse</label>`
+                     : `<label class="check"><input type="checkbox"> La spécialité déclarée correspond à l'inscription</label>`}
+          </div>
+        </div>
+        <div class="field" style="margin:0">
+          <label class="label" for="motif">Motif (obligatoire pour un refus, envoyé au demandeur)</label>
+          <textarea class="textarea" id="motif" rows="2" maxlength="500" placeholder="Ex. Numéro introuvable au tableau de l'Ordre : joignez votre carte d'inscription."></textarea>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          <button class="btn btn-success" type="button" id="approve" disabled>${icon('user-check', 'ico-sm')} Approuver le compte</button>
+          <button class="btn btn-secondary" type="button" id="refuse">${icon('user-x', 'ico-sm')} Refuser</button>
+        </div>` : ''}
+      ${c.statut === 'actif' ? `
+        <div class="field" style="margin:0">
+          <label class="label" for="motif">Motif de suspension (envoyé au demandeur)</label>
+          <textarea class="textarea" id="motif" rows="2" maxlength="500" placeholder="Ex. Cotisation annuelle à l'Ordre non justifiée."></textarea>
+        </div>
+        <div><button class="btn btn-danger" type="button" id="suspend">${icon('pause', 'ico-sm')} Suspendre le compte</button></div>` : ''}
+      ${c.statut === 'suspendu' ? `<div><button class="btn btn-success" type="button" id="reactivate">${icon('user-check', 'ico-sm')} Réactiver le compte</button></div>` : ''}
+      ${c.statut === 'refuse' ? `<div class="notice notice-info">${icon('info')}<div>Le professionnel peut corriger son profil et renvoyer sa demande ; elle reviendra alors dans « En attente ».</div></div>` : ''}
+      <div>
+        <h3 style="font-size:14px;margin-bottom:10px">Historique</h3>
+        <ol class="timeline">${d.historique.map(h => {
+          const [k, l] = ACTIONS[h.action] || ['', h.action];
+          return `<li class="${k}"><div><b>${l}</b>${h.auteur ? ' par ' + esc(h.auteur) : ''}${h.motif ? ' — ' + esc(h.motif) : ''}
+            <small>${dateLongue(h.creeLe)}${h.numeroOrdre ? ' · N° ' + esc(h.numeroOrdre) : ''}</small></div></li>`;
+        }).join('') || '<li><div>Aucune décision enregistrée.</div></li>'}</ol>
+      </div>
+    </div>`;
+  $('imprimer').addEventListener('click', () => imprimerFiche(d));
+  $('copy')?.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(c.numeroOrdre); toast('Numéro copié.'); } catch { toast('Copie impossible.', 'alert'); }
+  });
+  const checks = [...document.querySelectorAll('#checks input')];
+  checks.forEach(cb => cb.addEventListener('change', () => { $('approve').disabled = !checks.every(x => x.checked); }));
+  const act = (btn, path, body, ok) => btn?.addEventListener('click', async () => {
+    btn.disabled = true;
+    try { await DX_API.post(`/admin/comptes/${id}/${path}`, body?.()); toast(ok); await load(); }
+    catch (e) { toast(e.message, 'alert'); btn.disabled = false; }
+  });
+  act($('approve'), 'approbation', null, `${c.nom} peut désormais recevoir des patients.`);
+  act($('refuse'), 'refus', () => ({ motif: $('motif').value }), 'Demande refusée : le motif a été envoyé.');
+  act($('suspend'), 'suspension', () => ({ motif: $('motif').value }), 'Compte suspendu.');
+  act($('reactivate'), 'reactivation', null, 'Compte réactivé.');
+}
+
+$('filters').addEventListener('click', e => {
+  const b = e.target.closest('[data-f]');
+  if (!b) return;
+  filtre = b.dataset.f; selection = null;
+  $('detail').innerHTML = `<div class="empty"><h3>Sélectionnez un compte</h3><p>Le détail et les décisions apparaissent ici.</p></div>`;
+  history.replaceState(null, '', 'comptes.html');
+  load();
+});
+$('queue').addEventListener('click', e => { const b = e.target.closest('[data-id]'); if (b) showDetail(Number(b.dataset.id)); });
+$('q').addEventListener('input', load);
+window.addEventListener('dx:notification', e => { if (e.detail.type === 'VERIFICATION') load(); });
+window.addEventListener('dx:open', e => {
+  const id = Number(new URLSearchParams((e.detail.lien.split('?')[1] || '')).get('id'));
+  if (id) { selection = id; load(); }
+});
+if (user) { renderFilters(); load(); }
+</script>
+</body>
+</html>

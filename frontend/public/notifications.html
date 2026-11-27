@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#0b2545">
+<title>Notifications · Docteur X</title>
+<link rel="icon" type="image/png" href="img/favicon.png">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="stylesheet" href="styles.css?v=4.4.2">
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar" id="sidebar"></aside>
+  <div class="main">
+    <main class="page">
+      <div class="page-head">
+        <div>
+          <p class="eyebrow">Centre de notifications</p>
+          <h1>Notifications</h1>
+          <p>Messages, ordonnances, rendez-vous et alertes de votre compte, du plus récent au plus ancien.</p>
+        </div>
+        <button class="btn btn-secondary" id="read-all" type="button"><i data-icon="check-double" data-cls="ico-sm"></i> Tout marquer comme lu</button>
+      </div>
+
+      <div class="notif-toolbar">
+        <div class="chips" id="filters" role="group" aria-label="Filtrer par type"></div>
+        <span class="spacer"></span>
+        <label class="check" style="align-items:center"><input type="checkbox" id="unread-only"> Non lues seulement</label>
+      </div>
+
+      <div class="notice notice-info" id="browser-hint" hidden style="margin-bottom:16px">
+        <i data-icon="bell-ring"></i>
+        <div style="flex:1">Recevez une alerte sur cet appareil quand un médecin vous répond, même si l'onglet est en arrière-plan.</div>
+        <button class="btn btn-primary btn-sm" id="browser-enable" type="button">Activer</button>
+      </div>
+
+      <section class="card notif-page-list" aria-live="polite">
+        <div id="list"><p class="empty-state">Chargement…</p></div>
+      </section>
+      <div class="load-more" id="more-wrap" hidden><button class="btn btn-secondary" id="more" type="button">Charger les notifications plus anciennes</button></div>
+    </main>
+  </div>
+</div>
+<script src="config.js?v=4.4.2"></script>
+<script src="api.js?v=4.4.2"></script>
+<script src="sidebar.js?v=4.4.2"></script>
+<script>
+const user = buildSidebar('notifications.html', 'Notifications');
+
+const FILTRES = [['toutes', 'Toutes'], ['messages', 'Messages et appels'], ['ordonnances', 'Ordonnances'],
+  ['rendez_vous', 'Rendez-vous'], ['urgences', 'Urgences'], ['commandes', 'Pharmacie'], ['compte', 'Compte']];
+const PAR_ROLE = {
+  patient: ['toutes', 'messages', 'ordonnances', 'rendez_vous', 'urgences', 'commandes', 'compte'],
+  medecin: ['toutes', 'messages', 'ordonnances', 'urgences', 'compte'],
+  admin: ['toutes', 'compte', 'urgences', 'ordonnances'],
+};
+let filtre = 'toutes', items = [], suite = false, chargement = false;
+
+function renderFilters() {
+  const permis = PAR_ROLE[user.role] || PAR_ROLE.patient;
+  document.getElementById('filters').innerHTML = FILTRES.filter(([k]) => permis.includes(k)).map(([k, l]) =>
+    `<button class="chip ${filtre === k ? 'active' : ''}" type="button" data-f="${k}" aria-pressed="${filtre === k}">${l}</button>`).join('');
+}
+
+function render() {
+  const list = document.getElementById('list');
+  list.replaceChildren();
+  if (!items.length) {
+    list.innerHTML = `<div class="empty-state notification-empty">${icon('inbox')}<p>${document.getElementById('unread-only').checked ? 'Aucune notification non lue.' : 'Aucune notification dans cette catégorie.'}</p></div>`;
+  } else {
+    let groupe = null;
+    for (const n of items) {
+      const g = dayGroup(n.creeLe);
+      if (g !== groupe) {
+        groupe = g;
+        const h = document.createElement('div');
+        h.className = 'notification-group';
+        h.textContent = g;
+        list.appendChild(h);
+      }
+      list.appendChild(notificationItem(n));
+    }
+  }
+  document.getElementById('more-wrap').hidden = !suite;
+}
+
+async function load(plus = false) {
+  if (chargement) return;
+  chargement = true;
+  const params = new URLSearchParams({ limite: 30, filtre });
+  if (document.getElementById('unread-only').checked) params.set('nonLues', 'true');
+  if (plus && items.length) params.set('avant', items[items.length - 1].id);
+  try {
+    const data = await DX_API.get('/notifications?' + params);
+    items = plus ? items.concat(data.notifications) : data.notifications;
+    suite = data.suite;
+    render();
+  } catch (e) {
+    document.getElementById('list').innerHTML = `<p class="empty-state">${esc(e.message)}</p>`;
+  } finally { chargement = false; }
+}
+
+document.getElementById('filters').addEventListener('click', e => {
+  const b = e.target.closest('[data-f]');
+  if (!b) return;
+  filtre = b.dataset.f;
+  renderFilters();
+  load();
+});
+document.getElementById('unread-only').addEventListener('change', () => load());
+document.getElementById('more').addEventListener('click', () => load(true));
+document.getElementById('read-all').addEventListener('click', async () => { await DX_NOTIF.markAll(); load(); });
+window.addEventListener('dx:notification', () => load());
+
+const hint = document.getElementById('browser-hint');
+hint.hidden = !('Notification' in window) || Notification.permission !== 'default';
+document.getElementById('browser-enable').addEventListener('click', async () => {
+  const r = await Notification.requestPermission();
+  hint.hidden = true;
+  toast(r === 'granted' ? 'Alertes du navigateur activées sur cet appareil.' : 'Alertes non autorisées par le navigateur.', r === 'granted' ? 'check-circle' : 'info');
+});
+
+if (user) { renderFilters(); load(); }
+</script>
+</body>
+</html>
