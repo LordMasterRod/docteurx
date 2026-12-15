@@ -7,7 +7,7 @@
 <title>Connexion · Docteur X</title>
 <link rel="icon" type="image/png" href="img/favicon.png">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
-<link rel="stylesheet" href="styles.css?v=4.4.2">
+<link rel="stylesheet" href="styles.css?v=4.5.0">
 </head>
 <body>
 <div class="auth-solo">
@@ -52,9 +52,9 @@
   <p class="auth-legal" id="legal"></p>
 </div>
 
-<script src="config.js?v=4.4.2"></script>
-<script src="api.js?v=4.4.2"></script>
-<script src="sidebar.js?v=4.4.2"></script>
+<script src="config.js?v=4.5.0"></script>
+<script src="api.js?v=4.5.0"></script>
+<script src="sidebar.js?v=4.5.0"></script>
 <script>
 function showError(msg) {
   document.getElementById('err-txt').textContent = msg;
@@ -64,7 +64,8 @@ function showError(msg) {
 function go(u) {
   // Mot de passe temporaire remis par l'administration : à remplacer tout de suite.
   if (u.doitChangerMotDePasse) { window.location.href = 'compte.html?changer=1'; return; }
-  window.location.href = homeFor({ role: u.role, statut: u.statut });
+  // Arrivée depuis un lien d'e-mail : retour à la page demandée (demande, conversation…)
+  window.location.href = suiteApresConnexion({ role: u.role, statut: u.statut }) || homeFor({ role: u.role, statut: u.statut });
 }
 
 document.getElementById('login-form').addEventListener('submit', async (e) => {
@@ -101,7 +102,7 @@ document.getElementById('legal').innerHTML = `© ${DX_CONFIG.year} ${DX_CONFIG.a
 
 // Déjà connecté ? On redirige.
 const current = getUser();
-if (current) window.location.replace(homeFor(current));
+if (current) window.location.replace(suiteApresConnexion(current) || homeFor(current));
 </script>
 </body>
 </html>

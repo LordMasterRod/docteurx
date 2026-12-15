@@ -11,7 +11,7 @@ const DX_CONFIG = {
   // ⚠️ Remplacez par le vrai numéro du centre d'assistance avant l'ouverture au public.
   emergencyDisplay: '0800 DX SANTE',
   emergencyTel: 'tel:+243000000000',
-  version: '4.4.2',
+  version: '4.5.0',
   year: 2026,
 };
 
@@ -218,11 +218,25 @@ function pageAllowed(page, u) {
   return u.role === 'medecin' && isActive(u) && roles.includes('pro');
 }
 
+/** Page de connexion qui ramène ensuite à la page demandée (liens reçus par e-mail). */
+function lienConnexion() {
+  const ici = location.pathname.split('/').pop() + location.search;
+  return /^[a-z0-9-]+\.html/.test(ici) && !/^(login|index|register)\.html/.test(ici)
+    ? 'login.html?suite=' + encodeURIComponent(ici) : 'login.html';
+}
+
+/** Après connexion : la page demandée si elle est sûre (même site) et autorisée pour ce rôle. */
+function suiteApresConnexion(u) {
+  const suite = new URLSearchParams(location.search).get('suite') || '';
+  if (!/^[a-z0-9-]+\.html(\?[^#]*)?$/.test(suite)) return null;
+  return pageAllowed(suite.split('?')[0], u) ? suite : null;
+}
+
 /* Redirige vers la connexion si personne n'est connecté,
    et vers l'accueil adapté si la page n'est pas autorisée. */
 function requireAuth(page) {
   const u = getUser();
-  if (!u) { window.location.replace('login.html'); return null; }
+  if (!u) { window.location.replace(lienConnexion()); return null; }
   if (page && !pageAllowed(page, u)) { window.location.replace(homeFor(u)); return null; }
   // Mot de passe temporaire remis par l'administration : à remplacer avant toute autre page.
   if (u.doitChangerMotDePasse && page !== 'compte.html') { window.location.replace('compte.html?changer=1'); return null; }
@@ -267,7 +281,7 @@ function navFor(u) {
   ];
   if (u.role === 'medecin') return [
     { icon: 'file',    lbl: 'Ordonnances',  href: 'forum.html',            badge: 'forum' },
-    { icon: 'message', lbl: 'Messages',     href: 'teleconsultation.html', badge: 'messages' },
+    { icon: 'message', lbl: 'Consultations', href: 'teleconsultation.html', badge: 'messages' },
     { icon: 'siren',   lbl: 'Urgences',     href: 'urgences.html',         badge: 'urgences' },
     { icon: 'user',    lbl: 'Mon profil',   href: 'profil.html' },
     { icon: 'settings', lbl: 'Mon compte',  href: 'compte.html' },
@@ -401,6 +415,7 @@ const NOTIF_TYPES = {
   URGENCE_MSG:  { icon: 'siren',        tone: 'tone-red',    label: 'Urgence' },
   APPEL:        { icon: 'phone-missed', tone: 'tone-red',    label: 'Appel manqué' },
   APPEL_URG:    { icon: 'phone-missed', tone: 'tone-red',    label: "Appel d'urgence manqué" },
+  DEMANDE:      { icon: 'stethoscope',  tone: 'tone-violet', label: 'Consultation' },
 };
 const notifType = t => NOTIF_TYPES[t] || { icon: 'info', tone: 'tone-blue', label: 'Information' };
 
@@ -481,7 +496,7 @@ const DX_NOTIF = (() => {
     try {
       const r = await DX_API.get('/notifications/resume');
       setUnread(r.nonLues);
-      setBadge('messages', r.conversationsNonLues);
+      setBadge('messages', (r.conversationsNonLues || 0) + (r.demandesEnAttente || 0));
       setBadge('forum', r.ordonnancesEnAttente);
       setBadge('comptes', r.comptesAVerifier);
       setBadge('urgences', r.urgencesOuvertes);
@@ -651,10 +666,11 @@ const DX_LIVE = (() => {
       source = new EventSource(`${DX_API.base}/notifications/flux?ticket=${encodeURIComponent(ticket)}`);
       source.addEventListener('pret', () => { essais = 0; arreterRepli(); });
       source.addEventListener('notification', e => DX_NOTIF.receive(JSON.parse(e.data)));
-      for (const nom of ['conversation', 'urgence', 'compte', 'appel', 'appel-signal', 'garde', 'commande', 'presence']) {
+      for (const nom of ['conversation', 'urgence', 'compte', 'appel', 'appel-signal', 'garde', 'commande', 'presence', 'demande']) {
         source.addEventListener(nom, e => {
           const detail = JSON.parse(e.data);
           if (nom === 'compte') DX_NOTIF.syncStatus();
+          if (nom === 'demande') DX_NOTIF.refresh();
           window.dispatchEvent(new CustomEvent('dx:' + nom, { detail }));
         });
       }

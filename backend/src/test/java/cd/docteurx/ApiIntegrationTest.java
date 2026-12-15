@@ -39,12 +39,36 @@ class ApiIntegrationTest {
 
     private String jeton(String role) throws Exception {
         String rep = mvc.perform(post("/api/auth/demo/" + role)).andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString();
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
         String jeton = "Bearer " + json.readTree(rep).get("jeton").asText();
         // Le patient de démonstration donne son consentement aux données de santé (exigé avant un pré-diagnostic).
         if ("patient".equals(role)) mvc.perform(post("/api/compte/consentement").header("Authorization", jeton))
                 .andExpect(status().isOk());
         return jeton;
+    }
+
+    /** Corps de la réponse lu en UTF-8 (MockMvc décode en ISO-8859-1 par défaut : accents illisibles). */
+    private static org.springframework.test.web.servlet.ResultMatcher texte(org.hamcrest.Matcher<? super String> m) {
+        return r -> org.hamcrest.MatcherAssert.assertThat(r.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8), m);
+    }
+
+    /**
+     * Consultation patient ↔ médecin (v4.5.0) : le patient ne choisit plus son médecin,
+     * il envoie une demande que ce médecin accepte. Les notifications sont ensuite remises à zéro.
+     */
+    private long consultation(String patient, String medecin) throws Exception {
+        for (JsonNode d : corps(mvc.perform(get("/api/demandes/miennes").header("Authorization", patient))))
+            if ("en_attente".equals(d.get("statut").asText()))
+                mvc.perform(post("/api/demandes/" + d.get("id").asLong() + "/annulation").header("Authorization", patient));
+        long demande = corps(mvc.perform(post("/api/demandes").header("Authorization", patient).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"motif\":\"Consultation de test\"}")).andExpect(status().isCreated())).get("id").asLong();
+        long conv = corps(mvc.perform(post("/api/demandes/" + demande + "/acceptation").header("Authorization", medecin))
+                .andExpect(status().isOk())).get("conversationId").asLong();
+        mvc.perform(get("/api/conversations/" + conv + "/messages").header("Authorization", medecin));
+        mvc.perform(get("/api/conversations/" + conv + "/messages").header("Authorization", patient));
+        mvc.perform(post("/api/notifications/lecture-toutes").header("Authorization", patient));
+        mvc.perform(post("/api/notifications/lecture-toutes").header("Authorization", medecin));
+        return conv;
     }
 
     @Test
@@ -66,7 +90,7 @@ class ApiIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON).content(corps))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.statut").value("en_attente"))
-                .andReturn().getResponse().getContentAsString();
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
         long id = json.readTree(cree).get("id").asLong();
 
         // Un patient ne peut pas valider
@@ -92,7 +116,7 @@ class ApiIntegrationTest {
                 .andExpect(jsonPath("$.notifications[1].titre").value("Demande envoyée aux médecins"));
 
         JsonNode stats = json.readTree(mvc.perform(get("/api/admin/stats").header("Authorization", jeton("admin")))
-                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8));
         assert stats.get("semaine").size() == 7;
     }
 
@@ -111,12 +135,10 @@ class ApiIntegrationTest {
         mvc.perform(post("/api/notifications/lecture-toutes").header("Authorization", medecin))
                 .andExpect(status().isNoContent());
 
-        String conversation = mvc.perform(post("/api/conversations").header("Authorization", patient)
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"medecinId\":1}"))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.correspondant").value("Dr Joseph Mukendi"))
-                .andReturn().getResponse().getContentAsString();
-        long id = json.readTree(conversation).get("id").asLong();
+        long id = consultation(patient, medecin);
+        mvc.perform(get("/api/conversations/" + id).header("Authorization", patient))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.correspondant").value("Dr Joseph Mukendi"));
 
         mvc.perform(post("/api/conversations/" + id + "/messages").header("Authorization", patient)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"contenu\":\"Bonjour docteur\"}"))
@@ -130,7 +152,7 @@ class ApiIntegrationTest {
 
         mvc.perform(get("/api/conversations/" + id + "/messages").header("Authorization", medecin))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].contenu").value("Bonjour docteur"));
+                .andExpect(jsonPath("$[?(@.contenu == 'Bonjour docteur')]").isNotEmpty());
         mvc.perform(get("/api/notifications").header("Authorization", medecin))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.nonLues").value(0));
@@ -147,7 +169,7 @@ class ApiIntegrationTest {
         String autrePatientRep = mvc.perform(post("/api/auth/inscription").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"nom\":\"Autre Patient\",\"email\":\"autre@test.cd\",\"motDePasse\":\"motdepasse1\",\"cgu\":true,\"dateNaissance\":\"1990-01-01\",\"sexe\":\"F\",\"role\":\"patient\"}"))
                 .andExpect(status().isCreated())
-                .andReturn().getResponse().getContentAsString();
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
         String autrePatient = "Bearer " + json.readTree(autrePatientRep).get("jeton").asText();
         mvc.perform(get("/api/conversations/" + id + "/messages").header("Authorization", autrePatient))
                 .andExpect(status().isNotFound());
@@ -173,7 +195,7 @@ class ApiIntegrationTest {
     /* ───────── v4.2 : comptes médecins, notifications regroupées, urgences, photos ───────── */
 
     private JsonNode corps(org.springframework.test.web.servlet.ResultActions r) throws Exception {
-        return json.readTree(r.andReturn().getResponse().getContentAsString());
+        return json.readTree(r.andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8));
     }
 
     private String inscrireMedecin(String suffixe, String numero) throws Exception {
@@ -278,8 +300,7 @@ class ApiIntegrationTest {
         String patient = jeton("patient");
         String medecin = jeton("medecin");
         mvc.perform(post("/api/notifications/lecture-toutes").header("Authorization", medecin));
-        long id = corps(mvc.perform(post("/api/conversations").header("Authorization", patient)
-                .contentType(MediaType.APPLICATION_JSON).content("{\"medecinId\":1}"))).get("id").asLong();
+        long id = consultation(patient, medecin);
         for (int i = 1; i <= 3; i++)
             mvc.perform(post("/api/conversations/" + id + "/messages").header("Authorization", patient)
                     .contentType(MediaType.APPLICATION_JSON).content("{\"contenu\":\"Message " + i + "\"}"))
@@ -348,11 +369,10 @@ class ApiIntegrationTest {
     void appelVideoSignalisationJournalEtAppelManque() throws Exception {
         String patient = jeton("patient");
         String medecin = jeton("medecin");
-        long conv = corps(mvc.perform(post("/api/conversations").header("Authorization", patient)
-                .contentType(MediaType.APPLICATION_JSON).content("{\"medecinId\":1}"))).get("id").asLong();
+        long conv = consultation(patient, medecin);
         mvc.perform(get("/api/appels/config").header("Authorization", patient))
                 .andExpect(jsonPath("$.iceServers[0].urls[0]").exists());
-        mvc.perform(get("/api/appels/config").header("Authorization", jeton("admin"))).andExpect(status().isForbidden());
+        mvc.perform(get("/api/appels/config").header("Authorization", jeton("pharmacien"))).andExpect(status().isForbidden());
         long appel = corps(mvc.perform(post("/api/appels").header("Authorization", patient)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"conversationId\":" + conv + ",\"type\":\"video\"}"))
                 .andExpect(status().isCreated())
@@ -476,7 +496,7 @@ class ApiIntegrationTest {
         var rep = mvc.perform(post("/api/auth/demo/patient")).andExpect(status().isOk()).andReturn().getResponse();
         String setCookie = rep.getHeader("Set-Cookie");
         org.junit.jupiter.api.Assertions.assertTrue(setCookie != null && setCookie.contains("HttpOnly") && setCookie.contains("SameSite=Lax"), setCookie);
-        Cookie cookie = new Cookie("dx_session", json.readTree(rep.getContentAsString()).get("jeton").asText());
+        Cookie cookie = new Cookie("dx_session", json.readTree(rep.getContentAsString(java.nio.charset.StandardCharsets.UTF_8)).get("jeton").asText());
         mvc.perform(get("/api/auth/moi").cookie(cookie)).andExpect(status().isOk());
         mvc.perform(put("/api/compte").cookie(cookie).contentType(MediaType.APPLICATION_JSON).content("{\"telephone\":\"+243810000001\"}"))
                 .andExpect(status().isForbidden());
@@ -588,16 +608,16 @@ class ApiIntegrationTest {
         mvc.perform(delete("/api/officine/categories/" + cat).header("Authorization", ph)).andExpect(status().isConflict());
         mvc.perform(put("/api/officine/categories/" + cat).header("Authorization", ph).contentType(MediaType.APPLICATION_JSON).content("{\"nom\":\"Bébé CI\"}"))
                 .andExpect(status().isOk());
-        mvc.perform(get("/api/officine/produits").header("Authorization", ph)).andExpect(content().string(org.hamcrest.Matchers.containsString("Bébé CI")));
+        mvc.perform(get("/api/officine/produits").header("Authorization", ph)).andExpect(texte(org.hamcrest.Matchers.containsString("Bébé CI")));
         // Les patients voient le produit ; l'autre pharmacie ne le voit pas dans son stock
-        mvc.perform(get("/api/medicaments").header("Authorization", jeton("patient"))).andExpect(content().string(org.hamcrest.Matchers.containsString("Talc bébé CI")));
+        mvc.perform(get("/api/medicaments").header("Authorization", jeton("patient"))).andExpect(texte(org.hamcrest.Matchers.containsString("Talc bébé CI")));
         String autre = "Bearer " + corps(mvc.perform(post("/api/auth/connexion").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"email\":\"pharmacien@docteurx.cd\",\"motDePasse\":\"docteurx2026\"}"))).get("jeton").asText();
-        mvc.perform(get("/api/officine/stock").header("Authorization", autre)).andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("Talc bébé CI"))));
+        mvc.perform(get("/api/officine/stock").header("Authorization", autre)).andExpect(texte(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("Talc bébé CI"))));
         mvc.perform(post(mvt).header("Authorization", autre).contentType(MediaType.APPLICATION_JSON).content("{\"type\":\"entree\",\"quantite\":1}"))
                 .andExpect(status().isNotFound());
         // Journal de la pharmacie et suppression (jamais vendu : supprimé)
-        mvc.perform(get("/api/officine/journal").header("Authorization", ph)).andExpect(content().string(org.hamcrest.Matchers.containsString("Talc bébé CI")));
+        mvc.perform(get("/api/officine/journal").header("Authorization", ph)).andExpect(texte(org.hamcrest.Matchers.containsString("Talc bébé CI")));
         mvc.perform(delete("/api/officine/produits/" + prod).header("Authorization", ph)).andExpect(jsonPath("$.resultat").value("supprime"));
         mvc.perform(delete("/api/officine/categories/" + cat).header("Authorization", ph)).andExpect(status().isNoContent());
     }
@@ -611,16 +631,13 @@ class ApiIntegrationTest {
         String patient = jeton("patient");
         String o = mvc.perform(post("/api/ordonnances").header("Authorization", patient).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"specialite\":\"Médecine générale\",\"motif\":\"Toux\",\"orientation\":\"ordonnance\",\"medicaments\":[\"Paracétamol 500 mg\"]}"))
-                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
         var ord = json.readTree(o);
         org.junit.jupiter.api.Assertions.assertTrue(ord.get("patientAge").asText().endsWith("ans"));
         org.junit.jupiter.api.Assertions.assertEquals("M", ord.get("patientSexe").asText());
 
         // Pièce jointe : photo PNG dans la conversation, lisible par les deux participants seulement
-        long medecinFiche = json.readTree(mvc.perform(get("/api/medecins").header("Authorization", patient))
-                .andReturn().getResponse().getContentAsString()).get(0).get("id").asLong();
-        long conv = corps(mvc.perform(post("/api/conversations").header("Authorization", patient).contentType(MediaType.APPLICATION_JSON)
-                .content("{\"medecinId\":" + medecinFiche + "}"))).get("id").asLong();
+        long conv = consultation(patient, jeton("medecin"));
         String png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
         long msg = corps(mvc.perform(post("/api/conversations/" + conv + "/fichiers").header("Authorization", patient)
                 .contentType(MediaType.APPLICATION_JSON).content("{\"nom\":\"lesion.png\",\"type\":\"image/png\",\"donnees\":\"" + png + "\",\"texte\":\"Voici la lésion\"}"))
@@ -643,7 +660,7 @@ class ApiIntegrationTest {
     void specialiteEtrangereCommandableSurImportation() throws Exception {
         String patient = jeton("patient");
         // Démonstration : l'apixaban (Eliquis) n'est pas disponible au pays, PharmaCongo l'importe sous 14 jours
-        var cat = json.readTree(mvc.perform(get("/api/medicaments").header("Authorization", patient)).andReturn().getResponse().getContentAsString());
+        var cat = json.readTree(mvc.perform(get("/api/medicaments").header("Authorization", patient)).andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8));
         JsonNode apixaban = null;
         for (JsonNode m : cat) if (m.get("nom").asText().startsWith("Apixaban")) apixaban = m;
         org.junit.jupiter.api.Assertions.assertNotNull(apixaban);
@@ -658,7 +675,7 @@ class ApiIntegrationTest {
     void chaqueRoleAUnCompteDeDemonstration() throws Exception {
         for (String role : new String[] { "patient", "medecin", "urgentiste", "pharmacien", "admin", "controleur" }) {
             String rep = mvc.perform(post("/api/auth/demo/" + role)).andExpect(status().isOk())
-                    .andReturn().getResponse().getContentAsString();
+                    .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
             var u = json.readTree(rep).get("utilisateur");
             org.junit.jupiter.api.Assertions.assertEquals(role, u.get("role").asText());
             org.junit.jupiter.api.Assertions.assertEquals(role + ":actif", role + ":" + u.get("statut").asText());
@@ -723,5 +740,112 @@ class ApiIntegrationTest {
         mvc.perform(post("/api/commandes").header("Authorization", patient).contentType(MediaType.APPLICATION_JSON)
                         .content(commande + ",\"ordonnanceId\":" + ordo + "}"))
                 .andExpect(status().isConflict());
+    }
+
+    /* ───────── v4.5.0 : demandes de consultation, dossier complet, e-mails ───────── */
+
+    @Test
+    void lePremierMedecinQuiAccepteObtientLaConsultation() throws Exception {
+        String patient = jeton("patient");
+        String admin = jeton("admin");
+        String[] a = inscrireMedecin("course-a", "CNOM/KIN-4510").split("\\|");
+        String[] b = inscrireMedecin("course-b", "CNOM/KIN-4511").split("\\|");
+        mvc.perform(post("/api/admin/comptes/" + a[0] + "/approbation").header("Authorization", admin)).andExpect(status().isOk());
+        mvc.perform(post("/api/admin/comptes/" + b[0] + "/approbation").header("Authorization", admin)).andExpect(status().isOk());
+        for (JsonNode d : corps(mvc.perform(get("/api/demandes/miennes").header("Authorization", patient))))
+            if ("en_attente".equals(d.get("statut").asText()))
+                mvc.perform(post("/api/demandes/" + d.get("id").asLong() + "/annulation").header("Authorization", patient));
+
+        // Le patient ne choisit plus son médecin
+        long fiche = json.readTree(mvc.perform(get("/api/medecins").header("Authorization", patient))
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8)).get(0).get("id").asLong();
+        String nouveau = "Bearer " + corps(mvc.perform(post("/api/auth/inscription").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"nom\":\"Sans Choix\",\"email\":\"sanschoix@test.cd\",\"motDePasse\":\"motdepasse1\",\"cgu\":true,\"dateNaissance\":\"1990-01-01\",\"sexe\":\"F\"}")))
+                .get("jeton").asText();
+        mvc.perform(post("/api/conversations").header("Authorization", nouveau).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"medecinId\":" + fiche + "}")).andExpect(status().isConflict());
+
+        // Demande de pédiatrie : les deux pédiatres la voient (âge et sexe, pas le nom)
+        long d = corps(mvc.perform(post("/api/demandes").header("Authorization", patient).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"specialite\":\"Pédiatrie\",\"motif\":\"Fièvre depuis deux jours\"}"))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.statut").value("en_attente"))).get("id").asLong();
+        mvc.perform(post("/api/demandes").header("Authorization", patient).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"motif\":\"Une deuxième demande\"}")).andExpect(status().isConflict());
+        mvc.perform(get("/api/demandes/en-attente").header("Authorization", a[1]))
+                .andExpect(jsonPath("$[?(@.id == " + d + ")].patientSexe").value(org.hamcrest.Matchers.contains("M")))
+                .andExpect(jsonPath("$[?(@.id == " + d + ")].patient").isEmpty());
+        mvc.perform(get("/api/notifications/resume").header("Authorization", b[1]))
+                .andExpect(jsonPath("$.demandesEnAttente").value(org.hamcrest.Matchers.greaterThanOrEqualTo(1)));
+
+        // A accepte : B ne peut plus
+        long conv = corps(mvc.perform(post("/api/demandes/" + d + "/acceptation").header("Authorization", a[1]))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.patient").value("Didier Muamba"))).get("conversationId").asLong();
+        mvc.perform(post("/api/demandes/" + d + "/acceptation").header("Authorization", b[1]))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.erreur").value("Un autre médecin a déjà pris en charge cette demande."));
+        mvc.perform(get("/api/demandes/en-attente").header("Authorization", b[1]))
+                .andExpect(jsonPath("$[?(@.id == " + d + ")]").isEmpty());
+        mvc.perform(get("/api/conversations/" + conv + "/dossier").header("Authorization", b[1])).andExpect(status().isNotFound());
+        mvc.perform(get("/api/demandes/miennes").header("Authorization", patient))
+                .andExpect(jsonPath("$[0].statut").value("acceptee"))
+                .andExpect(jsonPath("$[0].conversationId").value(conv));
+        mvc.perform(get("/api/conversations/" + conv + "/messages").header("Authorization", patient))
+                .andExpect(jsonPath("$[?(@.genre == 'systeme')]").isNotEmpty())
+                .andExpect(jsonPath("$[?(@.contenu == 'Fièvre depuis deux jours')]").isNotEmpty());
+
+        // Annulation : plus acceptable
+        long d2 = corps(mvc.perform(post("/api/demandes").header("Authorization", patient).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"motif\":\"Demande annulée ensuite\"}"))).get("id").asLong();
+        mvc.perform(post("/api/demandes/" + d2 + "/annulation").header("Authorization", patient))
+                .andExpect(jsonPath("$.statut").value("annulee"));
+        mvc.perform(post("/api/demandes/" + d2 + "/acceptation").header("Authorization", b[1])).andExpect(status().isConflict());
+    }
+
+    @Test
+    void leMedecinVoitLeDossierCompletAvecLesPhotosDesConsultationsPrecedentes() throws Exception {
+        String patient = jeton("patient");
+        String admin = jeton("admin");
+        String[] a = inscrireMedecin("dossier-a", "CNOM/KIN-4520").split("\\|");
+        mvc.perform(post("/api/admin/comptes/" + a[0] + "/approbation").header("Authorization", admin)).andExpect(status().isOk());
+        String png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+        // 1re consultation avec le médecin de démonstration : photo partagée
+        long conv1 = consultation(patient, jeton("medecin"));
+        long photo = corps(mvc.perform(post("/api/conversations/" + conv1 + "/fichiers").header("Authorization", patient)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"nom\":\"eruption.png\",\"type\":\"image/png\",\"donnees\":\"" + png + "\"}"))
+                .andExpect(status().isCreated())).get("id").asLong();
+
+        // 2e consultation avec un autre médecin : dossier complet
+        long conv2 = consultation(patient, a[1]);
+        mvc.perform(get("/api/conversations/" + conv2 + "/dossier").header("Authorization", a[1]))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.patient.nom").value("Didier Muamba"))
+                .andExpect(jsonPath("$.patient.sexe").value("M"))
+                .andExpect(jsonPath("$.patient.age").value(org.hamcrest.Matchers.endsWith("ans")))
+                .andExpect(jsonPath("$.patient.dateNaissance").value("1994-03-12"))
+                .andExpect(jsonPath("$.demande.motif").value("Consultation de test"))
+                .andExpect(jsonPath("$.fichiers[?(@.messageId == " + photo + ")].courante").value(org.hamcrest.Matchers.contains(false)))
+                .andExpect(jsonPath("$.consultations.length()").value(org.hamcrest.Matchers.greaterThanOrEqualTo(2)));
+        mvc.perform(get("/api/conversations/" + conv2 + "/dossier/fichiers/" + photo).header("Authorization", a[1]))
+                .andExpect(status().isOk()).andExpect(header().string("Content-Type", "image/png"));
+        // Pas d'accès direct à la conversation d'un confrère, ni au dossier pour le patient
+        mvc.perform(get("/api/conversations/" + conv1 + "/messages/" + photo + "/fichier").header("Authorization", a[1]))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/conversations/" + conv2 + "/dossier").header("Authorization", patient)).andExpect(status().isForbidden());
+        // Consultation du dossier tracée
+        mvc.perform(get("/api/admin/journal?action=dossier_consulte").header("Authorization", admin)).andExpect(status().isOk());
+    }
+
+    @Test
+    void preferenceDesNotificationsParEmail() throws Exception {
+        String patient = jeton("patient");
+        mvc.perform(get("/api/auth/moi").header("Authorization", patient)).andExpect(jsonPath("$.notificationsEmail").value(true));
+        mvc.perform(put("/api/compte/preferences").header("Authorization", patient).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"notificationsEmail\":false}")).andExpect(jsonPath("$.notificationsEmail").value(false));
+        mvc.perform(put("/api/compte/preferences").header("Authorization", patient).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"notificationsEmail\":true}")).andExpect(jsonPath("$.notificationsEmail").value(true));
+        mvc.perform(get("/api/admin/emails").header("Authorization", jeton("admin")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.fournisseur").value("journal"));
+        mvc.perform(get("/api/admin/emails").header("Authorization", patient)).andExpect(status().isForbidden());
     }
 }

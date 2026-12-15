@@ -48,6 +48,21 @@ public class MonCompteController {
         return UtilisateurDto.de(u);
     }
 
+    public record PreferencesRequete(Boolean notificationsEmail) { }
+
+    /** Préférences : copie des notifications par e-mail quand on n'est pas connecté. */
+    @PutMapping("/preferences")
+    @Transactional
+    public UtilisateurDto preferences(HttpServletRequest req, @RequestBody PreferencesRequete r) {
+        Utilisateur u = moi(req);
+        if (r.notificationsEmail() != null) {
+            u.setNotificationsEmail(r.notificationsEmail());
+            audit.noter(u, "preferences", "compte", u.getId(),
+                    "Notifications par e-mail " + (r.notificationsEmail() ? "activées" : "désactivées"));
+        }
+        return UtilisateurDto.de(u);
+    }
+
     /** Consentement explicite, daté et versionné, au traitement des données de santé saisies dans le pré-diagnostic. */
     @PostMapping("/consentement")
     @Transactional

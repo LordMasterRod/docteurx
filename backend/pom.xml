@@ -13,7 +13,7 @@
 
   <groupId>cd.docteurx</groupId>
   <artifactId>docteurx</artifactId>
-  <version>4.4.2</version>
+  <version>4.5.0</version>
   <name>Docteur X</name>
   <description>Plateforme de santé numérique Docteur X — backend REST + PostgreSQL</description>
 

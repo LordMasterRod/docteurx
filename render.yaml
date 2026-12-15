@@ -43,9 +43,23 @@ services:
         sync: false
       - key: FLEXPAY_TOKEN
         sync: false
-      # Adresse publique de rappel, ex. https://docteurx.onrender.com/api/paiements/rappel
+      # Adresse publique de rappel : https://docteurx.com/api/paiements/rappel
       - key: PAIEMENT_URL_RAPPEL
         sync: false
       # Délai avant relais d'une alerte non prise en charge par un opérateur (secondes)
       - key: URGENCE_RELAIS_SECONDES
         value: "120"
+      # Adresse publique du site (liens des e-mails)
+      - key: APP_URL
+        value: https://docteurx.com
+      # Notifications par e-mail : journal (rien n'est envoyé) tant que Brevo n'est pas configuré, puis brevo
+      - key: EMAIL_FOURNISSEUR
+        value: "journal"
+      # Clé API Brevo, à saisir dans Render (secret)
+      - key: EMAIL_CLE_API
+        sync: false
+      - key: EMAIL_EXPEDITEUR
+        value: notifications@docteurx.com
+      # Demande de consultation sans médecin : close après ce délai (heures)
+      - key: DEMANDE_EXPIRATION_HEURES
+        value: "24"

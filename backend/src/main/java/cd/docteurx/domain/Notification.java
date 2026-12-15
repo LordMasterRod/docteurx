@@ -42,6 +42,14 @@ public class Notification {
     /** Nombre d'événements regroupés dans cette notification (ex. 3 messages non lus). */
     private Integer compteur;
 
+    /** Envoi par e-mail traité (envoyé, ou écarté : préférence, adresse de démonstration…). */
+    @Column(name = "email_traite_le")
+    private Instant emailTraiteLe;
+
+    /** Vrai si l'e-mail a réellement été envoyé. */
+    @Column(name = "email_envoye")
+    private Boolean emailEnvoye;
+
     protected Notification() { }
 
     public Notification(Utilisateur destinataire, String type, String titre, String contenu,
@@ -63,6 +71,18 @@ public class Notification {
     public void setCompteur(int compteur) { this.compteur = compteur; }
 
     public int getCompteur() { return compteur == null ? 1 : compteur; }
+
+    public Instant getEmailTraiteLe() { return emailTraiteLe; }
+    public boolean isEmailEnvoye() { return Boolean.TRUE.equals(emailEnvoye); }
+    /** Reprend l'état d'envoi d'une notification regroupée : un seul e-mail par rafale de messages non lus. */
+    public void reprendreEmail(Notification precedente) {
+        this.emailTraiteLe = precedente.emailTraiteLe;
+        this.emailEnvoye = precedente.emailEnvoye;
+    }
+    public void emailTraite(boolean envoye) {
+        this.emailTraiteLe = Instant.now();
+        this.emailEnvoye = envoye;
+    }
 
     public Long getId() { return id; }
     public Utilisateur getDestinataire() { return destinataire; }

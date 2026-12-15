@@ -7,7 +7,7 @@
 <title>Mon compte · Docteur X</title>
 <link rel="icon" type="image/png" href="img/favicon.png">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
-<link rel="stylesheet" href="styles.css?v=4.4.2">
+<link rel="stylesheet" href="styles.css?v=4.5.0">
 </head>
 <body>
 <div class="app-shell">
@@ -64,6 +64,19 @@
         </section>
       </div>
 
+      <section class="card mt-24" aria-labelledby="mail-title">
+        <div class="card-head"><h2 id="mail-title">Notifications par e-mail</h2><span class="badge" id="mail-badge"></span></div>
+        <div class="card-body" style="display:grid;gap:12px">
+          <label class="switch-line" for="mail-toggle">
+            <input type="checkbox" id="mail-toggle" role="switch">
+            <span class="switch" aria-hidden="true"></span>
+            <span><b>Recevoir une copie de mes notifications par e-mail quand je ne suis pas connecté</b>
+              <small class="muted" id="mail-detail"></small></span>
+          </label>
+          <p class="muted" style="margin:0;font-size:12.5px">Secret médical : l'e-mail indique seulement qu'il y a du nouveau (message, ordonnance, demande…). Le contenu reste visible uniquement après connexion.</p>
+        </div>
+      </section>
+
       <section class="card mt-24" id="consent-card" hidden aria-labelledby="consent-title">
         <div class="card-head"><h2 id="consent-title">Données de santé</h2><span class="badge" id="consent-badge"></span></div>
         <div class="card-body" style="display:grid;gap:12px">
@@ -82,9 +95,9 @@
     </main>
   </div>
 </div>
-<script src="config.js?v=4.4.2"></script>
-<script src="api.js?v=4.4.2"></script>
-<script src="sidebar.js?v=4.4.2"></script>
+<script src="config.js?v=4.5.0"></script>
+<script src="api.js?v=4.5.0"></script>
+<script src="sidebar.js?v=4.5.0"></script>
 <script>
 const user = buildSidebar('compte.html', 'Mon compte');
 const $ = id => document.getElementById(id);
@@ -96,6 +109,10 @@ function afficher(u) {
   $('nom').value = u.nom;
   $('email').value = u.email;
   $('tel').value = u.telephone || '';
+  $('mail-toggle').checked = u.notificationsEmail !== false;
+  $('mail-badge').className = 'badge ' + (u.notificationsEmail !== false ? 'badge-green' : 'badge-gray');
+  $('mail-badge').textContent = u.notificationsEmail !== false ? 'Activées' : 'Désactivées';
+  $('mail-detail').textContent = `Envoyées à ${u.email}. Un seul e-mail regroupe plusieurs notifications.`;
   document.querySelectorAll('.patient-only').forEach(x => { x.hidden = u.role !== 'patient'; });
   if (u.role === 'patient') { $('naissance').value = u.dateNaissance || ''; $('sexe').value = u.sexe || ''; $('naissance').max = new Date().toISOString().slice(0, 10); }
   $('role-badge').textContent = ROLE_LABEL[u.role] || u.role;
@@ -154,6 +171,18 @@ $('consent-toggle').addEventListener('click', async () => {
     afficher(u);
     toast(u.consentementSante ? 'Accord enregistré.' : 'Accord retiré.');
   } catch (err) { toast(err.message, 'alert'); }
+});
+
+$('mail-toggle').addEventListener('change', async e => {
+  const actif = e.target.checked;
+  e.target.disabled = true;
+  try {
+    const u = await DX_API.put('/compte/preferences', { notificationsEmail: actif });
+    DX_API.saveFrom(u);
+    afficher(u);
+    toast(actif ? 'Notifications par e-mail activées.' : 'Notifications par e-mail désactivées.');
+  } catch (err) { e.target.checked = !actif; toast(err.message, 'alert'); }
+  finally { e.target.disabled = false; }
 });
 
 if (new URLSearchParams(location.search).get('changer')) setTimeout(() => $('pw-actuel').focus(), 100);

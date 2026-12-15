@@ -7,7 +7,7 @@
 <title>Téléconsultation · Docteur X</title>
 <link rel="icon" type="image/png" href="img/favicon.png">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
-<link rel="stylesheet" href="styles.css?v=4.4.2">
+<link rel="stylesheet" href="styles.css?v=4.5.0">
 </head>
 <body>
 <div class="app-shell">
@@ -16,29 +16,30 @@
   <div class="main">
     <main class="page">
 
-      <!-- Liste : médecins (patient) ou conversations (médecin) -->
+      <!-- Liste : demande de consultation (patient) ou file des demandes (médecin), puis conversations -->
       <section id="view-list">
         <div class="page-head">
           <div>
             <p class="eyebrow">Téléconsultation</p>
-            <h1 id="list-title">Consultez un médecin vérifié</h1>
-            <p id="list-sub">Chaque médecin a été vérifié auprès de l'Ordre. Écrivez-lui : il vous répond dans cette messagerie privée.</p>
+            <h1 id="list-title">Consulter un médecin</h1>
+            <p id="list-sub">Décrivez votre besoin : les médecins disponibles sont prévenus et le premier qui accepte vous répond ici, en privé.</p>
           </div>
           <span class="badge badge-green" id="online-ct"></span>
         </div>
 
-        <section class="card" id="conv-card" style="margin-bottom:22px" hidden>
-          <div class="card-head"><div><h2 id="conv-title">Mes conversations</h2><p id="conv-sub">Reprenez un échange avec un médecin.</p></div></div>
-          <div id="conversation-list"></div>
+        <!-- Patient : nouvelle demande, ou demande en attente -->
+        <div id="demande-zone" hidden></div>
+
+        <!-- Médecin : demandes en attente -->
+        <section class="card" id="file-card" style="margin-bottom:22px" hidden>
+          <div class="card-head"><div><h2>Demandes en attente</h2><p>Le premier médecin qui accepte prend la consultation : elle disparaît alors chez vos confrères.</p></div><span class="badge badge-violet" id="file-ct"></span></div>
+          <div id="file-list"></div>
         </section>
 
-        <div id="docs-zone">
-          <div class="row-between" style="margin-bottom:16px;flex-wrap:wrap;gap:10px">
-            <div class="chips" id="filters"></div>
-            <select class="select" id="spec-filter" style="width:auto;min-width:220px;height:40px" aria-label="Filtrer par spécialité"><option value="">Toutes les spécialités</option></select>
-          </div>
-          <div class="doc-grid" id="doc-list"></div>
-        </div>
+        <section class="card" id="conv-card" style="margin-bottom:22px" hidden>
+          <div class="card-head"><div><h2 id="conv-title">Mes consultations</h2><p id="conv-sub">Reprenez un échange avec votre médecin.</p></div></div>
+          <div id="conversation-list"></div>
+        </section>
       </section>
 
       <!-- Conversation -->
@@ -70,74 +71,250 @@
       <button class="icon-btn" type="button" onclick="closeProfil()" aria-label="Fermer"><i data-icon="x"></i></button>
     </div>
     <div class="modal-body" id="pm-body" style="display:grid;gap:16px;max-height:65vh;overflow-y:auto"></div>
-    <div class="modal-foot"><button class="btn btn-secondary" type="button" onclick="closeProfil()">Fermer</button><button class="btn btn-primary" type="button" id="pm-chat"><i data-icon="message" data-cls="ico-sm"></i> Écrire à ce médecin</button></div>
+    <div class="modal-foot"><button class="btn btn-secondary" type="button" onclick="closeProfil()">Fermer</button></div>
   </div>
 </div>
 
-<script src="config.js?v=4.4.2"></script>
-<script src="api.js?v=4.4.2"></script>
-<script src="sidebar.js?v=4.4.2"></script>
-<script src="camera.js?v=4.4.2"></script>
+<!-- Dossier complet du patient (médecin de la consultation) -->
+<div class="modal-backdrop" id="dossier-modal" role="dialog" aria-modal="true" aria-labelledby="dos-titre">
+  <div class="modal dossier-modal">
+    <div class="modal-head">
+      <h3 id="dos-titre">Dossier du patient</h3>
+      <button class="icon-btn" type="button" onclick="fermerDossier()" aria-label="Fermer"><i data-icon="x"></i></button>
+    </div>
+    <div class="modal-body dossier-body" id="dos-body"></div>
+    <div class="modal-foot"><span class="muted" style="font-size:12px;margin-right:auto">Consultation tracée dans le journal d'audit · secret médical</span><button class="btn btn-secondary" type="button" onclick="fermerDossier()">Fermer</button></div>
+  </div>
+</div>
+
+<script src="config.js?v=4.5.0"></script>
+<script src="api.js?v=4.5.0"></script>
+<script src="sidebar.js?v=4.5.0"></script>
+<script src="camera.js?v=4.5.0"></script>
+<script src="consentement.js?v=4.5.0"></script>
 <script>
 const user = buildSidebar('teleconsultation.html', user0Title());
-function user0Title() { return getUser()?.role === 'medecin' ? 'Messages' : 'Téléconsultation'; }
+function user0Title() { return getUser()?.role === 'medecin' ? 'Consultations' : 'Téléconsultation'; }
 const patient = user?.role === 'patient';
 const $ = id => document.getElementById(id);
 
-let DOCS = [], CONVERSATIONS = [], filter = 'all', specFilter = '';
+let DOCS = [], CONVERSATIONS = [], DEMANDES = [], SPECIALITES = [];
 let conversationId = null, conversation = null, lastSignature = '', polling = null;
-let dossierRef = null;   // { id, specialite } quand on arrive depuis la consultation
+let demandeCourante = null, minuterie = null;
+const params = new URLSearchParams(location.search);
+let dossierRef = params.get('dossier') ? { id: Number(params.get('dossier')), specialite: params.get('specialite') || '' } : null;
+
 const DISPO = { now: ['badge-green', 'var(--success)'], soon: ['badge-amber', 'var(--warning)'], off: ['badge-gray', 'var(--hint)'] };
-/** Statut réel calculé par le serveur : la pastille et le badge suivent l'activité du médecin. */
 const STATUT_MED = {
   disponible: ['badge-green', 'var(--success)'], consultation: ['badge-amber', 'var(--warning)'], urgence: ['badge-red', 'var(--danger)'],
   bientot: ['badge-amber', 'var(--warning)'], hors_ligne: ['badge-gray', 'var(--hint)'], absent: ['badge-gray', 'var(--hint)'],
 };
-const styleMed = d => STATUT_MED[d.statut] || DISPO[d.disponibilite] || ['badge-gray', 'var(--hint)'];
+const SEXE = { M: 'Homme', F: 'Femme' };
+const profilPatient = d => [SEXE[d.patientSexe] || 'Patient', d.patientAge].filter(Boolean).join(', ');
+const depuis = t => { const m = Math.max(0, Math.round((Date.now() - new Date(t)) / 60000)); return m < 1 ? "à l'instant" : m < 60 ? `il y a ${m} min` : ago(t); };
 
-/* ── Liste des médecins (patient) ── */
-function renderFilters() {
-  const F = { all: 'Tous', now: 'Disponibles maintenant', soon: 'Occupés ou bientôt disponibles' };
-  $('filters').innerHTML = Object.entries(F).map(([k, l]) =>
-    `<button class="chip ${filter === k ? 'active' : ''}" type="button" onclick="filter='${k}';renderFilters();renderDocs()">${l}</button>`).join('');
-}
-
-function renderDocs() {
-  const list = DOCS.filter(d => (filter === 'all' || d.disponibilite === filter) && (!specFilter || d.specialite === specFilter));
-  if (!list.length) {
-    $('doc-list').innerHTML = `<div class="card empty" style="grid-column:1/-1"><span class="tile-ico tone-blue">${icon('stethoscope')}</span><h3>Aucun médecin dans cette sélection</h3><p>${DOCS.length ? 'Essayez un autre filtre.' : "Les médecins apparaissent ici une fois leur numéro d'Ordre vérifié par l'autorité de contrôle."}</p></div>`;
-    return;
-  }
-  $('doc-list').innerHTML = list.map(d => `
-    <article class="card doc">
-      <div class="doc-top">
-        <span class="avatar" style="background:${d.couleur}14;color:${d.couleur};--dot:${styleMed(d)[1]}">${esc(initials(d.nom))}</span>
-        <div class="grow">
-          <h3>${esc(d.nom)}</h3>
-          <div class="spec">${esc(d.specialite)}</div>
-          <span class="badge ${styleMed(d)[0]} presence-${esc(d.statut || '')}" style="margin-top:8px">${d.statut === 'consultation' ? icon('video', 'ico-sm') + ' ' : ''}${esc(d.attente || '')}</span>
+/* ═════════════ Patient : demande de consultation ═════════════ */
+function renderDemandeForm() {
+  const z = $('demande-zone');
+  z.hidden = false;
+  const options = SPECIALITES.map(sp => `<option ${dossierRef?.specialite === sp ? 'selected' : ''}>${esc(sp)}</option>`).join('');
+  z.innerHTML = `
+    <section class="card demande-card">
+      <div class="demande-intro">
+        <span class="tile-ico tone-blue">${icon('stethoscope')}</span>
+        <div><h2>Demander une consultation</h2>
+          <p>Vous ne choisissez pas votre médecin : la demande part aux médecins vérifiés disponibles. Le premier qui l'accepte vous écrit, puis peut vous appeler en audio ou en vidéo.</p></div>
+      </div>
+      ${dossierRef ? `<div class="notice notice-info" style="margin-bottom:16px">${icon('check-circle')}<span><b>Pré-diagnostic n° ${dossierRef.id} joint.</b> Le médecin qui acceptera le verra dans votre dossier.</span></div>` : ''}
+      <form id="demande-form" class="stack-16" novalidate>
+        <div class="field" style="margin:0">
+          <label class="label" for="dm-spec">Spécialité</label>
+          <select class="select" id="dm-spec"><option value="">Peu importe : le premier médecin disponible</option>${options}</select>
         </div>
-        ${d.avis ? `<div class="rating">${icon('star')} ${Number(d.note).toFixed(1).replace('.', ',')} <span>(${Number(d.avis)})</span></div>` : '<span class="badge badge-blue">Nouveau</span>'}
-      </div>
-      ${d.bio ? `<p class="muted" style="font-size:13px;line-height:1.55;margin:0">${esc(d.bio.length > 160 ? d.bio.slice(0, 160) + '…' : d.bio)}</p>` : ''}
-      <div class="doc-facts">
-        <div><small>Expérience</small><b>${d.experience} an${d.experience > 1 ? 's' : ''}</b></div>
-        <div><small>Langues</small><b>${esc(d.langues || 'Français')}</b></div>
-        <div><small>Lieu</small><b>${esc(d.lieuExercice || '—')}</b></div>
-      </div>
-      <div class="verified">${icon('shield-check')} N° d'Ordre ${esc(d.numeroOrdre || '')} vérifié</div>
-      <div class="doc-actions" style="display:flex;gap:8px">
-        <button class="btn btn-secondary" type="button" onclick="openProfil(${d.id})">Voir le profil</button>
-        <button class="btn btn-primary" type="button" onclick="openChat(${d.id})" ${d.disponibilite !== 'now' ? `title="${d.statut === 'consultation' ? 'En consultation : il lira votre message dès la fin.' : 'Il lira votre message à son retour.'}"` : ''}>${icon('message')} Écrire</button>
-      </div>
-      <div class="doc-call">
-        <button class="btn btn-secondary btn-sm" type="button" onclick="appeler(${d.id}, 'audio')" title="Appeler ${esc(d.nom)} (audio)">${icon('phone', 'ico-sm')} Appel audio</button>
-        <button class="btn btn-secondary btn-sm" type="button" onclick="appeler(${d.id}, 'video')" title="Appeler ${esc(d.nom)} (vidéo)">${icon('video', 'ico-sm')} Appel vidéo</button>
-      </div>
-    </article>`).join('');
+        <div class="field" style="margin:0">
+          <label class="label" for="dm-motif">Que se passe-t-il ?</label>
+          <textarea class="textarea" id="dm-motif" maxlength="1000" rows="4" placeholder="Ex. : fièvre et maux de tête depuis hier soir, je tousse un peu…" required>${dossierRef ? `Bonjour Docteur, je viens d’envoyer mon pré-diagnostic${dossierRef.specialite ? ' (' + esc(dossierRef.specialite) + ')' : ''}. Pouvez-vous le regarder ?` : ''}</textarea>
+          <div class="chips demande-chips">${['J’ai de la fièvre', 'J’ai mal depuis 2 jours', 'Mon enfant est malade', 'Je voudrais une ordonnance'].map(q => `<button class="chip" type="button" data-q="${q}">${q}</button>`).join('')}</div>
+        </div>
+        <div class="demande-foot">
+          <span class="verified">${icon('shield-check')} Médecins vérifiés par l'autorité de contrôle · échange privé</span>
+          <button class="btn btn-primary btn-lg" type="submit" id="dm-envoyer">${icon('send')} Envoyer ma demande</button>
+        </div>
+      </form>
+    </section>`;
+  z.querySelectorAll('[data-q]').forEach(b => b.addEventListener('click', () => {
+    const t = $('dm-motif'); t.value = (t.value.trim() ? t.value.trim() + ' ' : '') + b.dataset.q + '.'; t.focus();
+  }));
+  $('demande-form').addEventListener('submit', envoyerDemande);
   hydrateIcons();
 }
 
+async function envoyerDemande(e) {
+  e.preventDefault();
+  const motif = $('dm-motif').value.trim();
+  if (motif.length < 5) { $('dm-motif').focus(); return toast('Décrivez en quelques mots ce qui vous amène.', 'alert'); }
+  if (!(await DX_CONSENT.exiger())) return;
+  await DX_IDENTITE.exiger();
+  const u = getUser() || {};
+  const b = $('dm-envoyer'); b.disabled = true;
+  try {
+    demandeCourante = await DX_API.post('/demandes', {
+      specialite: $('dm-spec').value, motif, ordonnanceId: dossierRef?.id || null,
+      dateNaissance: u.dateNaissance, sexe: u.sexe,
+    });
+    history.replaceState(null, '', 'teleconsultation.html');
+    dossierRef = null;
+    renderAttente();
+  } catch (err) {
+    b.disabled = false;
+    toast(err.message, 'alert');
+    if (err.status === 409) chargerDemande();
+  }
+}
+
+function renderAttente() {
+  const d = demandeCourante, z = $('demande-zone');
+  z.hidden = false;
+  const enLigne = d.medecinsEnLigne;
+  z.innerHTML = `
+    <section class="card demande-attente" aria-live="polite">
+      <div class="pulse-wrap"><span class="pulse"></span><span class="pulse p2"></span><span class="tile-ico tone-blue">${icon('stethoscope')}</span></div>
+      <div class="grow">
+        <p class="eyebrow" style="margin:0 0 4px">Demande envoyée <span id="dm-depuis">${depuis(d.creeLe)}</span></p>
+        <h2>Recherche d'un médecin${d.specialite ? ' en ' + esc(d.specialite) : ''}…</h2>
+        <p class="muted">${enLigne
+          ? `${d.medecinsPrevenus} médecin${d.medecinsPrevenus > 1 ? 's disponibles ont' : ' disponible a'} été prévenu${d.medecinsPrevenus > 1 ? 's' : ''}. Le premier qui accepte ouvre la conversation : cette page s'ouvrira toute seule.`
+          : `Aucun médecin n'est en ligne en ce moment : ${d.medecinsPrevenus ? `${d.medecinsPrevenus} médecin${d.medecinsPrevenus > 1 ? 's ont' : ' a'} été prévenu${d.medecinsPrevenus > 1 ? 's' : ''} par notification et par e-mail` : 'votre demande reste en file'}. Vous serez averti dès qu'un médecin accepte, même si vous fermez cette page.`}</p>
+        <blockquote class="demande-motif">${esc(d.motif)}</blockquote>
+        <div class="row-actions" style="margin-top:14px;gap:10px;display:flex;flex-wrap:wrap">
+          <button class="btn btn-secondary" type="button" id="dm-annuler">${icon('x', 'ico-sm')} Annuler la demande</button>
+          <a class="btn btn-ghost" href="urgence.html">${icon('siren', 'ico-sm')} C'est une urgence</a>
+        </div>
+      </div>
+    </section>`;
+  $('dm-annuler').addEventListener('click', async () => {
+    if (!(await confirmer('Annuler votre demande de consultation ?', { detail: 'Les médecins prévenus ne pourront plus la prendre.', ok: 'Annuler la demande', danger: true }))) return;
+    try { await DX_API.post(`/demandes/${d.id}/annulation`); demandeCourante = null; toast('Demande annulée.'); renderDemandeForm(); }
+    catch (err) { toast(err.message, 'alert'); chargerDemande(); }
+  });
+  hydrateIcons();
+  clearInterval(minuterie);
+  minuterie = setInterval(() => { const el = $('dm-depuis'); if (el && demandeCourante) el.textContent = depuis(demandeCourante.creeLe); }, 30000);
+}
+
+async function chargerDemande() {
+  try {
+    const l = await DX_API.get('/demandes/miennes');
+    demandeCourante = l.find(d => d.statut === 'en_attente') || null;
+  } catch { demandeCourante = null; }
+  if (demandeCourante) renderAttente(); else renderDemandeForm();
+}
+
+/* ═════════════ Médecin : file des demandes ═════════════ */
+function renderFile() {
+  $('file-card').hidden = false;
+  $('file-ct').textContent = DEMANDES.length ? `${DEMANDES.length} en attente` : '';
+  $('file-ct').hidden = !DEMANDES.length;
+  const cible = Number(params.get('demande')) || null;
+  if (!DEMANDES.length) {
+    $('file-list').innerHTML = `<div class="empty-state notification-empty">${icon('inbox')}<p>Aucune demande pour le moment. Restez « Disponible » dans Mon profil : vous êtes prévenu en temps réel, et par e-mail quand vous n'êtes pas connecté.</p></div>`;
+    return hydrateIcons();
+  }
+  $('file-list').innerHTML = DEMANDES.map(d => `
+    <article class="demande-item ${d.id === cible ? 'cible' : ''}" id="demande-${d.id}">
+      <span class="tile-ico tone-violet">${icon('user')}</span>
+      <div class="grow">
+        <div class="demande-item-top"><b>${esc(profilPatient(d))}</b><span class="badge ${d.specialite ? 'badge-blue' : 'badge-gray'}">${esc(d.specialite || 'Toute spécialité')}</span>${d.ordonnanceId ? `<span class="badge badge-violet">${icon('file', 'ico-sm')} Pré-diagnostic</span>` : ''}<small class="muted">${depuis(d.creeLe)}</small></div>
+        <p class="demande-item-motif">${esc(d.motif)}</p>
+      </div>
+      <button class="btn btn-primary" type="button" data-accepter="${d.id}">${icon('check', 'ico-sm')} Accepter</button>
+    </article>`).join('');
+  hydrateIcons();
+  if (cible) document.getElementById('demande-' + cible)?.scrollIntoView({ block: 'center' });
+}
+
+async function chargerFile() {
+  try { DEMANDES = await DX_API.get('/demandes/en-attente'); } catch (e) { DEMANDES = []; if (e.status !== 403) toast(e.message, 'alert'); }
+  renderFile();
+}
+
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-accepter]');
+  if (!b) return;
+  b.disabled = true;
+  try {
+    const d = await DX_API.post(`/demandes/${b.dataset.accepter}/acceptation`);
+    DEMANDES = DEMANDES.filter(x => x.id !== d.id);
+    renderFile();
+    toast('Consultation acceptée : le dossier du patient est disponible.', 'check-circle');
+    DX_NOTIF.refresh();
+    await openConversation(d.conversationId);
+    ouvrirDossier();
+  } catch (err) {
+    toast(err.message, 'alert');
+    chargerFile();
+  }
+});
+
+/* ═════════════ Dossier complet du patient (médecin) ═════════════ */
+const fmtDate = t => t ? new Date(t).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+const STATUT_ORDO = { en_attente: ['En attente', 'badge-amber'], validee: ['Validée', 'badge-green'], modifiee: ['Ajustée', 'badge-blue'] };
+const STATUT_URG = { ouverte: 'Ouverte', prise_en_charge: 'Prise en charge', cloturee: 'Clôturée' };
+
+async function ouvrirDossier() {
+  if (patient || !conversationId) return;
+  $('dos-body').innerHTML = `<div class="empty-state"><span class="spinner"></span><p>Chargement du dossier…</p></div>`;
+  $('dossier-modal').classList.add('show');
+  let d;
+  try { d = await DX_API.get(`/conversations/${conversationId}/dossier`); }
+  catch (e) { $('dos-body').innerHTML = `<div class="notice notice-danger">${icon('alert')}<span>${esc(e.message)}</span></div>`; return hydrateIcons(); }
+  const p = d.patient;
+  $('dos-titre').textContent = 'Dossier · ' + p.nom;
+  const section = (titre, ico, nb, contenu) => `<section class="dos-section"><h4>${icon(ico, 'ico-sm')} ${titre}${nb != null ? ` <span class="dos-ct">${nb}</span>` : ''}</h4>${contenu}</section>`;
+  const vide = t => `<p class="muted dos-vide">${t}</p>`;
+  const fichiers = d.fichiers.map(f => `
+    <figure class="dos-fichier" data-fichier="${f.messageId}" data-type="${esc(f.type)}" data-nom="${esc(f.nom)}">
+      ${f.type.startsWith('image/') ? `<div class="dos-thumb"><img alt="${esc(f.nom)}" loading="lazy"></div>` : `<div class="dos-thumb dos-pdf">${icon('file')}<small>PDF</small></div>`}
+      <figcaption><b>${esc(f.nom)}</b><small>${f.courante ? 'Cette consultation' : 'Avec ' + esc(f.medecin)} · ${fmtDate(f.creeLe)}${f.envoyePar !== 'Patient' ? ' · envoyé par le médecin' : ''}</small></figcaption>
+    </figure>`).join('');
+  const ordos = d.ordonnances.map(o => `
+    <article class="dos-ordo">
+      <div class="dos-ordo-top"><b>${esc(o.motif)}</b><span class="badge ${(STATUT_ORDO[o.statut] || ['', 'badge-gray'])[1]}">${(STATUT_ORDO[o.statut] || [o.statut])[0]}</span></div>
+      <small class="muted">${esc(o.specialite || '')} · ${fmtDate(o.creeLe)}${o.medecin && o.statut !== 'en_attente' ? ' · ' + esc(o.medecin) : ''} · dossier n° ${o.id}</small>
+      <dl class="kv" style="margin-top:8px">${o.fievre ? `<dt>Fièvre</dt><dd>${esc(o.fievre)}</dd>` : ''}${o.orientation ? `<dt>Orientation</dt><dd>${esc(o.orientation)}</dd>` : ''}${o.observations ? `<dt>Observations</dt><dd>${esc(o.observations)}</dd>` : ''}${o.note ? `<dt>Note du médecin</dt><dd>${esc(o.note)}</dd>` : ''}</dl>
+      ${o.medicaments?.length ? `<div class="rx-mini" style="margin-top:8px">${o.medicaments.map(m => `<span>${esc(m)}</span>`).join('')}</div>` : ''}
+      ${o.photos?.length ? `<div class="dos-photos">${o.photos.map(ph => `<div class="dos-thumb" data-ordo="${o.id}" data-photo="${ph}"><img alt="Photo du pré-diagnostic" loading="lazy"></div>`).join('')}</div>` : ''}
+    </article>`).join('');
+  $('dos-body').innerHTML = `
+    <div class="dos-identite">
+      <span class="avatar">${esc(initials(p.nom))}</span>
+      <div class="grow"><h3>${esc(p.nom)}</h3>
+        <div class="dos-tags"><span class="badge badge-blue">${esc(SEXE[p.sexe] || 'Sexe non renseigné')}</span><span class="badge badge-blue">${esc(p.age || 'Âge non renseigné')}</span>${p.dateNaissance ? `<span class="muted">né${p.sexe === 'F' ? 'e' : ''} le ${new Date(p.dateNaissance + 'T12:00:00').toLocaleDateString('fr-FR')}</span>` : ''}</div>
+      </div>
+      <dl class="kv dos-contact">${p.telephone ? `<dt>Téléphone</dt><dd><a class="text-link" href="tel:${esc(p.telephone)}">${esc(p.telephone)}</a></dd>` : ''}<dt>Patient depuis</dt><dd>${fmtDate(p.membreDepuis)}</dd></dl>
+    </div>
+    ${d.demande ? `<div class="dos-motif"><small>Motif de la demande${d.demande.specialite ? ' · ' + esc(d.demande.specialite) : ''} · ${fmtDate(d.demande.creeLe)}</small><p>${esc(d.demande.motif)}</p></div>` : ''}
+    ${section('Photos et documents', 'camera', d.fichiers.length, d.fichiers.length ? `<div class="dos-fichiers">${fichiers}</div>` : vide('Aucune photo ni document partagé.'))}
+    ${section('Pré-diagnostics et ordonnances', 'file', d.ordonnances.length, d.ordonnances.length ? ordos : vide('Aucun pré-diagnostic.'))}
+    ${section('Consultations', 'message', d.consultations.length, `<ul class="line-list">${d.consultations.map(c => `<li>${icon(c.courante ? 'check-circle' : 'message')}<span><b>${esc(c.medecin)}</b>${c.specialite ? ' · ' + esc(c.specialite) : ''} · ${fmtDate(c.debut)} · ${c.messages} message${c.messages > 1 ? 's' : ''}${c.courante ? ' · <em>en cours</em>' : ''}</span></li>`).join('')}</ul>`)}
+    ${section("Alertes d'urgence", 'siren', d.urgences.length, d.urgences.length ? `<ul class="line-list">${d.urgences.map(a => `<li>${icon('siren')}<span><b>${esc(a.situation)}</b> · ${fmtDate(a.creeLe)} · ${STATUT_URG[a.statut] || esc(a.statut)}${a.noteCloture ? ' · ' + esc(a.noteCloture) : ''}</span></li>`).join('')}</ul>` : vide("Aucune alerte d'urgence."))}`;
+  hydrateIcons();
+  // Vignettes chargées avec la session (les fichiers ne sont jamais publics)
+  $('dos-body').querySelectorAll('[data-fichier]').forEach(fig => {
+    const chemin = `/conversations/${conversationId}/dossier/fichiers/${fig.dataset.fichier}`;
+    const img = fig.querySelector('img');
+    if (img) DX_API.blobUrl(chemin).then(u => { img.src = u; fig.onclick = () => window.open(u, '_blank', 'noopener'); }).catch(() => { img.alt = 'Indisponible'; });
+    else fig.onclick = () => DX_API.download(chemin, fig.dataset.nom).catch(e => toast(e.message, 'alert'));
+  });
+  $('dos-body').querySelectorAll('[data-photo]').forEach(t => {
+    const img = t.querySelector('img');
+    DX_API.blobUrl(`/ordonnances/${t.dataset.ordo}/photos/${t.dataset.photo}`).then(u => { img.src = u; t.onclick = () => window.open(u, '_blank', 'noopener'); }).catch(() => { img.alt = 'Indisponible'; });
+  });
+}
+function fermerDossier() { $('dossier-modal').classList.remove('show'); }
+$('dossier-modal').addEventListener('click', e => { if (e.target.id === 'dossier-modal') fermerDossier(); });
+
+/* ═════════════ Profil du médecin attribué (patient) ═════════════ */
 function openProfil(id) {
   const d = DOCS.find(x => x.id === id);
   if (!d) return;
@@ -152,20 +329,19 @@ function openProfil(id) {
     <dl class="kv"><dt>Expérience</dt><dd>${d.experience} an${d.experience > 1 ? 's' : ''}</dd><dt>Langues</dt><dd>${esc(d.langues || 'Français')}</dd><dt>Lieu d'exercice</dt><dd>${esc(d.lieuExercice || '—')}</dd><dt>Disponibilité</dt><dd>${esc(d.attente || '')}</dd></dl>
     ${liste('Parcours', 'briefcase', d.parcours)}
     ${liste('Diplômes et formations', 'graduation', d.formation)}`;
-  $('pm-chat').onclick = () => { closeProfil(); openChat(id); };
   $('profil-modal').classList.add('show');
 }
 function closeProfil() { $('profil-modal').classList.remove('show'); }
 $('profil-modal').addEventListener('click', e => { if (e.target.id === 'profil-modal') closeProfil(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') closeProfil(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeProfil(); fermerDossier(); } });
 
-/* ── Conversations ── */
+/* ═════════════ Conversations ═════════════ */
 function renderConversations() {
   const list = $('conversation-list');
   list.replaceChildren();
-  $('conv-card').hidden = patient && !CONVERSATIONS.length;
+  $('conv-card').hidden = !CONVERSATIONS.length && patient;
   if (!CONVERSATIONS.length) {
-    list.innerHTML = `<div class="empty-state notification-empty">${icon('inbox')}<p>${patient ? 'Aucune conversation.' : 'Aucun patient ne vous a encore écrit. Passez-vous « Disponible » dans Mon profil pour apparaître en tête de liste.'}</p></div>`;
+    list.innerHTML = `<div class="empty-state notification-empty">${icon('inbox')}<p>${patient ? 'Aucune consultation.' : 'Aucune consultation en cours. Acceptez une demande pour commencer.'}</p></div>`;
     return;
   }
   for (const c of CONVERSATIONS) {
@@ -206,22 +382,6 @@ function lancerAppel(type) {
   if (!window.DX_CALL) return toast('Les appels se chargent, réessayez dans un instant.', 'info');
   DX_CALL.lancer(conversationId, type);
 }
-/** Depuis la carte d'un médecin : ouvre (ou crée) la conversation, puis appelle. */
-async function appeler(medecinFicheId, type) {
-  const d = DOCS.find(x => x.id === medecinFicheId);
-  if (d && d.disponibilite !== 'now')
-    toast(d.statut === 'consultation' ? `${d.nom} est en consultation : s’il ne décroche pas, il verra votre appel manqué et pourra vous rappeler dès la fin.`
-      : `${d.nom} ${({ hors_ligne: 'est hors ligne', urgence: 'est sur une urgence', bientot: 'sera bientôt disponible' })[d.statut] || 'est indisponible'} : s’il ne décroche pas, il verra votre appel manqué et pourra vous rappeler.`, 'info', { duree: 7000 });
-  await openChat(medecinFicheId);
-  lancerAppel(type);
-}
-
-async function openChat(medecinFicheId) {
-  try {
-    const c = await DX_API.post('/conversations', { medecinId: medecinFicheId });
-    await openConversation(c.id, c);
-  } catch (e) { toast(e.message, 'alert'); }
-}
 
 async function openConversation(id, dto) {
   conversationId = id;
@@ -237,19 +397,19 @@ async function openConversation(id, dto) {
     <span class="avatar" style="background:#155eef14;color:#155eef">${esc(initials(nom))}</span>
     <div class="grow"><strong>${esc(nom)}</strong><span>${esc(conversation.correspondantDetail)} · conversation privée${fiche ? ` · <b data-presence class="presence presence-${esc(fiche.statut || '')}">${esc(fiche.attente || '')}</b>` : ''}</span></div>
     <div class="chat-call">
+      ${!patient ? `<button class="btn btn-navy btn-sm" type="button" data-dossier title="Dossier complet du patient">${icon('file', 'ico-sm')}<span class="lbl">Dossier</span></button>` : ''}
       <button class="btn btn-secondary btn-sm" type="button" data-call="audio" title="Appel audio" aria-label="Appel audio avec ${esc(nom)}">${icon('phone', 'ico-sm')}<span class="lbl">Audio</span></button>
       <button class="btn btn-primary btn-sm" type="button" data-call="video" title="Appel vidéo" aria-label="Appel vidéo avec ${esc(nom)}">${icon('video', 'ico-sm')}<span class="lbl">Vidéo</span></button>
     </div>
     ${fiche ? `<button class="btn btn-secondary btn-sm" type="button" onclick="openProfil(${fiche.id})">Profil</button>` : ''}`;
   $('chat-head').querySelectorAll('[data-call]').forEach(b => b.addEventListener('click', () => lancerAppel(b.dataset.call)));
+  $('chat-head').querySelector('[data-dossier]')?.addEventListener('click', ouvrirDossier);
   $('quick').innerHTML = patient
     ? ['J’ai de la fièvre', 'J’ai mal depuis 2 jours', 'Je voudrais une ordonnance']
         .map(q => `<button type="button" onclick="$('inp').value=this.textContent;send()">${q}</button>`).join('')
     : '';
   await loadMessages();
   startPolling();
-  if (dossierRef && patient && !$('inp').value)
-    $('inp').value = `Bonjour Docteur, je viens d’envoyer mon pré-diagnostic${dossierRef.specialite ? ' (' + dossierRef.specialite + ')' : ''}, dossier n° ${dossierRef.id}. Pouvez-vous le regarder ?`;
   $('inp').focus();
   window.scrollTo({ top: 0 });
 }
@@ -261,6 +421,7 @@ function showList() {
   $('view-chat').hidden = true;
   $('view-list').hidden = false;
   loadConversations();
+  if (!patient) chargerFile();
 }
 
 function renderMessages(messages) {
@@ -275,11 +436,19 @@ function renderMessages(messages) {
   intro.textContent = 'Échange privé et enregistré dans votre dossier. En cas d’urgence vitale, utilisez la page Urgence.';
   box.appendChild(intro);
   let jour = null;
-  const dernierMien = [...messages].reverse().find(m => m.expediteurId === user.id && m.genre !== 'appel');
+  const dernierMien = [...messages].reverse().find(m => m.expediteurId === user.id && m.genre !== 'appel' && m.genre !== 'systeme');
   for (const m of messages) {
     const j = new Date(m.creeLe).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
     if (j !== jour) { jour = j; const s = document.createElement('div'); s.className = 'sys'; s.textContent = j.charAt(0).toUpperCase() + j.slice(1); box.appendChild(s); }
     const mine = m.expediteurId === user.id;
+    if (m.genre === 'systeme') {
+      const ligne = document.createElement('div');
+      ligne.className = 'msg-systeme';
+      ligne.innerHTML = `${icon('check-circle', 'ico-sm')}<span></span>`;
+      ligne.querySelector('span').textContent = m.contenu;
+      box.appendChild(ligne);
+      continue;
+    }
     if (m.genre === 'appel') {
       // Journal d'appel : ligne centrée, rouge si manqué / sans réponse pour moi
       const rate = /manqué|sans réponse|refusé|interrompu/.test(m.contenu);
@@ -364,7 +533,6 @@ async function send(e) {
   try {
     await DX_API.post(`/conversations/${conversationId}/messages`, { contenu: text });
     inp.value = '';
-    if (dossierRef) { dossierRef = null; $('dossier-notice')?.remove(); }
     await loadMessages();
     $('msgs').scrollTop = $('msgs').scrollHeight;
   } catch (err) { toast(err.message, 'alert'); }
@@ -407,11 +575,11 @@ $('fichier').addEventListener('change', e => { envoyerFichier(e.target.files[0])
 $('btn-photo').hidden = !DX_CAMERA.disponible();
 $('btn-photo').addEventListener('click', async () => { const f = await DX_CAMERA.prendre({ face: 'environment' }); if (f) envoyerFichier(f); });
 
-/* ── Disponibilité des médecins en temps réel (consultation en cours, urgence, hors ligne…) ── */
+/* ═════════════ Temps réel ═════════════ */
 function majCompteurDispo() {
   if (!patient) return;
   const n = DOCS.filter(d => d.disponibilite === 'now').length;
-  $('online-ct').textContent = n ? `${n} disponible${n > 1 ? 's' : ''} maintenant` : 'Aucun médecin disponible maintenant';
+  $('online-ct').textContent = n ? `${n} médecin${n > 1 ? 's' : ''} disponible${n > 1 ? 's' : ''} maintenant` : 'Médecins prévenus par e-mail';
   $('online-ct').className = 'badge ' + (n ? 'badge-green' : 'badge-gray');
 }
 window.addEventListener('dx:presence', e => {
@@ -419,17 +587,38 @@ window.addEventListener('dx:presence', e => {
   if (!d) return;
   d.disponibilite = p.disponibilite; d.attente = p.libelle; d.statut = p.statut;
   majCompteurDispo();
-  if (!$('view-list').hidden) renderDocs();
   if (conversation && conversation.medecinId === d.id) {
     const st = $('chat-head').querySelector('[data-presence]');
     if (st) { st.textContent = d.attente; st.className = 'presence presence-' + d.statut; }
   }
 });
 
+/* Demandes : acceptée (patient → la conversation s'ouvre), nouvelle / prise / annulée (médecin → file à jour) */
+window.addEventListener('dx:demande', async e => {
+  const s = e.detail;
+  if (patient) {
+    if (!demandeCourante || s.demandeId !== demandeCourante.id) return;
+    if (s.evenement === 'acceptee') {
+      clearInterval(minuterie);
+      demandeCourante = null;
+      try { DOCS = await DX_API.get('/medecins'); } catch { /* présence facultative */ }
+      renderDemandeForm();
+      await loadConversations();
+      openConversation(s.conversationId);
+    } else if (s.evenement === 'expiree') { demandeCourante = null; renderDemandeForm(); }
+  } else {
+    if (s.evenement !== 'nouvelle') {
+      const el = document.getElementById('demande-' + s.demandeId);
+      if (el) { el.classList.add('partie'); setTimeout(chargerFile, 350); return; }
+    }
+    chargerFile();
+  }
+});
+
 /* Temps réel : le flux signale chaque nouveau message ; interrogation lente seulement si le flux est coupé */
 function startPolling() {
   stopPolling();
-  polling = setInterval(() => { if (!DX_LIVE.connected() && !document.hidden) loadMessages(); }, 8000);
+  polling = setInterval(() => { if (!DX_LIVE.connected() && !document.hidden) { loadMessages(); if (!patient && !$('view-list').hidden) chargerFile(); } }, 8000);
 }
 function stopPolling() { if (polling) clearInterval(polling); polling = null; }
 
@@ -437,46 +626,37 @@ window.addEventListener('dx:conversation', e => {
   if (e.detail.conversationId === conversationId) loadMessages();
   if ($('view-chat').hidden) loadConversations();
 });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && conversationId) loadMessages(); });
-// Conversation déjà ouverte à l'écran : pas de toast, les messages sont marqués lus en les affichant
-window.dxHandlesNotification = n => n.type === 'CHAT' && n.referenceId === conversationId && !document.hidden;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  if (conversationId) loadMessages();
+  else if (patient && demandeCourante) chargerDemande();
+  else if (!patient) chargerFile();
+});
+window.dxHandlesNotification = n => (n.type === 'CHAT' && n.referenceId === conversationId && !document.hidden)
+  || (n.type === 'DEMANDE' && !patient && !$('view-list').hidden && !document.hidden);
 window.addEventListener('dx:open', e => {
-  const id = Number(new URLSearchParams(e.detail.lien.split('?')[1] || '').get('conversation'));
+  const q = new URLSearchParams(e.detail.lien.split('?')[1] || '');
+  const id = Number(q.get('conversation'));
   if (id) openConversation(id);
+  else if (q.get('demande') && !patient) { showList(); }
 });
 
 async function init() {
   if (!patient) {
-    $('list-title').textContent = 'Messages des patients';
-    $('list-sub').textContent = 'Les patients qui vous ont écrit, du plus récent au plus ancien.';
-    $('conv-title').textContent = 'Conversations';
+    $('list-title').textContent = 'Consultations';
+    $('list-sub').textContent = 'Les demandes des patients arrivent ici en temps réel. Acceptez-en une pour ouvrir la conversation et le dossier complet du patient.';
+    $('conv-title').textContent = 'Mes consultations';
     $('conv-sub').textContent = 'Les échanges non lus apparaissent en bleu.';
-    $('docs-zone').hidden = true;
     $('online-ct').hidden = true;
+    await chargerFile();
   } else {
-    try { DOCS = await DX_API.get('/medecins'); } catch (e) { toast(e.message, 'alert'); }
+    const [docs, specs] = await Promise.all([DX_API.get('/medecins').catch(() => []), DX_API.get('/specialites').catch(() => [])]);
+    DOCS = docs; SPECIALITES = specs;
     majCompteurDispo();
-    $('spec-filter').insertAdjacentHTML('beforeend', [...new Set(DOCS.map(d => d.specialite))].sort().map(sp => `<option>${esc(sp)}</option>`).join(''));
-    $('spec-filter').addEventListener('change', e => { specFilter = e.target.value; renderDocs(); });
-    // Arrivée depuis un pré-diagnostic : spécialité présélectionnée, dossier cité dans le 1er message
-    const q = new URLSearchParams(location.search);
-    const sp = q.get('specialite');
-    if (sp && DOCS.some(d => d.specialite === sp)) { specFilter = sp; $('spec-filter').value = sp; }
-    if (q.get('dossier')) {
-      dossierRef = { id: Number(q.get('dossier')), specialite: sp || '' };
-      const n = document.createElement('div');
-      n.className = 'notice notice-info';
-      n.id = 'dossier-notice';
-      n.style.marginBottom = '18px';
-      n.innerHTML = `${icon('check-circle')}<span><b>Dossier n° ${dossierRef.id} transmis aux médecins.</b> Choisissez un médecin${specFilter ? ' en ' + esc(specFilter) : ''} : votre premier message citera ce dossier. Vous pourrez ensuite l’appeler en audio ou en vidéo.</span>`;
-      $('docs-zone').prepend(n);
-      if (sp && !specFilter) n.querySelector('span').insertAdjacentHTML('beforeend', ` Aucun médecin vérifié en ${esc(sp)} pour l’instant : tous les médecins sont affichés.`);
-    }
-    renderFilters();
-    renderDocs();
+    await chargerDemande();
   }
   await loadConversations();
-  const demandee = Number(new URLSearchParams(location.search).get('conversation'));
+  const demandee = Number(params.get('conversation'));
   if (demandee) openConversation(demandee);
 }
 if (user) init();

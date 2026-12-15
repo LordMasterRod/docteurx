@@ -18,8 +18,25 @@ import java.util.List;
 public class ConversationController {
 
     private final ConversationService service;
+    private final cd.docteurx.service.DossierMedicalService dossiers;
 
-    public ConversationController(ConversationService service) { this.service = service; }
+    public ConversationController(ConversationService service, cd.docteurx.service.DossierMedicalService dossiers) {
+        this.service = service;
+        this.dossiers = dossiers;
+    }
+
+    /** Dossier complet du patient (médecin de la conversation uniquement). */
+    @GetMapping("/{id}/dossier")
+    public cd.docteurx.web.dto.DossierDtos.DossierCompletDto dossier(HttpServletRequest request, @PathVariable Long id) {
+        return dossiers.dossier(Acces.exiger(request, Role.MEDECIN), id);
+    }
+
+    /** Pièce jointe d'une consultation (actuelle ou précédente) de ce patient. */
+    @GetMapping("/{id}/dossier/fichiers/{messageId}")
+    public org.springframework.http.ResponseEntity<byte[]> fichierDossier(HttpServletRequest request, @PathVariable Long id,
+                                                                          @PathVariable Long messageId) {
+        return reponseFichier(dossiers.fichier(Acces.exiger(request, Role.MEDECIN), id, messageId));
+    }
 
     @GetMapping
     public List<ConversationDto> lister(HttpServletRequest request) {
@@ -61,7 +78,10 @@ public class ConversationController {
     @GetMapping("/{id}/messages/{messageId}/fichier")
     public org.springframework.http.ResponseEntity<byte[]> fichier(HttpServletRequest request, @PathVariable Long id,
                                                                    @PathVariable Long messageId) {
-        Object[] f = service.fichier(Acces.exiger(request, Role.PATIENT, Role.MEDECIN), id, messageId);
+        return reponseFichier(service.fichier(Acces.exiger(request, Role.PATIENT, Role.MEDECIN), id, messageId));
+    }
+
+    private static org.springframework.http.ResponseEntity<byte[]> reponseFichier(Object[] f) {
         String nom = ((String) f[0]).replaceAll("[^A-Za-z0-9._ -]", "_");
         return org.springframework.http.ResponseEntity.ok()
                 .contentType(org.springframework.http.MediaType.parseMediaType((String) f[1]))

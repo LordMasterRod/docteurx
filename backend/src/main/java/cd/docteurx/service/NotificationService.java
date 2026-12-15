@@ -47,10 +47,12 @@ public class NotificationService {
     public static final String APPEL = "APPEL";
     /** Appel manqué lié à une alerte d'urgence (groupé par alerte). */
     public static final String APPEL_URGENCE = "APPEL_URG";
+    /** Demande de consultation : diffusée aux médecins disponibles, puis réponse au patient. */
+    public static final String DEMANDE = "DEMANDE";
 
     /** Filtres proposés dans l'historique. */
     private static final Map<String, List<String>> FILTRES = Map.of(
-            "messages", List.of(MESSAGE, APPEL),
+            "messages", List.of(MESSAGE, APPEL, DEMANDE),
             "ordonnances", List.of(ORDONNANCE),
             "rendez_vous", List.of(RENDEZ_VOUS, RAPPEL),
             "compte", List.of(COMPTE, VERIFICATION),
@@ -99,16 +101,19 @@ public class NotificationService {
                                        IntFunction<String> titre, String contenu, String lien) {
         // L'ancienne notification non lue est remplacée par une nouvelle, placée en tête de liste.
         int compteur = 1;
+        Notification ancienne = null;
         var precedente = notifications
                 .findFirstByDestinataireIdAndTypeAndReferenceIdAndLueLeIsNullOrderByCreeLeDesc(
                         destinataire.getId(), type, referenceId);
         if (precedente.isPresent()) {
-            compteur = precedente.get().getCompteur() + 1;
-            notifications.delete(precedente.get());
+            ancienne = precedente.get();
+            compteur = ancienne.getCompteur() + 1;
+            notifications.delete(ancienne);
         }
         Notification n = new Notification(destinataire, type, titre.apply(compteur),
                 tronquer(contenu, 500), lien, referenceId);
         n.setCompteur(compteur);
+        if (ancienne != null) n.reprendreEmail(ancienne);
         n = notifications.save(n);
         pousser(destinataire, n);
         return n;
@@ -197,7 +202,7 @@ public class NotificationService {
                 u.getStatut().code(),
                 u.getRole() == Role.PHARMACIEN ? officines.findByPharmacienId(u.getId())
                         .map(o -> commandes.countByOfficineIdAndStatutIn(o.getId(), java.util.Set.of("a_confirmer", "en_preparation")))
-                        .orElse(0L) : 0);
+                        .orElse(0L) : 0, 0);
     }
 
     @Transactional
@@ -220,6 +225,18 @@ public class NotificationService {
     @Transactional
     public void marquerReferenceLue(Utilisateur destinataire, String type, Long referenceId) {
         notifications.marquerReferenceLue(destinataire.getId(), type, referenceId, Instant.now());
+    }
+
+    /** Destinataires déjà prévenus pour une référence (ex. médecins alertés d'une demande). */
+    @Transactional(readOnly = true)
+    public List<Long> destinatairesDe(String type, Long referenceId) {
+        return notifications.destinatairesDe(type, referenceId);
+    }
+
+    /** La notification n'a plus d'objet (demande prise par un confrère, annulée…) : retirée des non lues. */
+    @Transactional
+    public void retirerPourTous(String type, Long referenceId, Long sauf) {
+        notifications.marquerReferenceLuePourTous(type, referenceId, sauf == null ? -1L : sauf, Instant.now());
     }
 
     @Transactional(readOnly = true)

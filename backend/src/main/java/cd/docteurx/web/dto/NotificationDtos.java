@@ -24,7 +24,12 @@ public final class NotificationDtos {
     /** commandesATraiter : commandes à confirmer ou à préparer dans l'officine du pharmacien. */
     public record ResumeDto(long nonLues, long conversationsNonLues, long ordonnancesEnAttente,
                             long comptesAVerifier, long urgencesOuvertes, String statutCompte,
-                            long commandesATraiter) { }
+                            long commandesATraiter, long demandesEnAttente) {
+        public ResumeDto avecDemandes(long n) {
+            return new ResumeDto(nonLues, conversationsNonLues, ordonnancesEnAttente, comptesAVerifier,
+                    urgencesOuvertes, statutCompte, commandesATraiter, n);
+        }
+    }
 
     /** Poussé en temps réel à chaque nouvelle notification. */
     public record EvenementNotificationDto(NotificationDto notification, long nonLues) { }

@@ -130,9 +130,16 @@ passez `DEMO_LOGIN=false` dès que des personnes réelles utilisent la plateform
 | `FLEXPAY_URL` | vide | Adresse de l'API FlexPay fournie avec les identifiants (environnement de test, puis de production), ex. `https://…/api/rest/v1` |
 | `FLEXPAY_CHECK_URL` | `FLEXPAY_URL` | Adresse de vérification des transactions, si FlexPay en donne une distincte |
 | `FLEXPAY_MERCHANT` / `FLEXPAY_TOKEN` | vide | Code marchand et jeton (Bearer) FlexPay : à saisir comme secrets sur Render |
-| `PAIEMENT_URL_RAPPEL` | vide | Adresse publique de rappel, ex. `https://docteurx.onrender.com/api/paiements/rappel` |
+| `PAIEMENT_URL_RAPPEL` | vide | Adresse publique de rappel, ex. `https://docteurx.com/api/paiements/rappel` |
 | `PAIEMENT_DEVISE` | `CDF` | Devise des paiements (`CDF` ou `USD`) |
 | `URGENCE_RELAIS_SECONDES` | `120`                                              | Délai avant qu'une alerte non prise en charge par un opérateur soit relayée aux médecins et admins |
+| `APP_URL` | `https://docteurx.com` | Adresse publique du site (liens des e-mails) |
+| `DEMANDE_EXPIRATION_HEURES` | `24` | Une demande de consultation sans médecin est close après ce délai (le patient est prévenu) |
+| `EMAIL_FOURNISSEUR` | `journal` | `brevo`, `resend`, `journal` (rien n'est envoyé, visible dans les logs et par l'admin) ou `aucun` |
+| `EMAIL_CLE_API` | vide | Clé API du fournisseur d'e-mails : secret Render uniquement |
+| `EMAIL_EXPEDITEUR` / `EMAIL_NOM_EXPEDITEUR` | `notifications@docteurx.com` / `Docteur X` | Expéditeur (domaine vérifié chez le fournisseur) |
+| `EMAIL_EXCLUSIONS` | `@docteurx.cd,@test.cd,@exemple.cd` | Adresses jamais écrites (comptes de démonstration) |
+| `EMAIL_DELAI_CONNECTE_MINUTES` | `15` | Utilisateur connecté : e-mail seulement si la notification reste non lue ce temps |
 
 **Frontend**
 
@@ -219,6 +226,34 @@ avec l'en-tête Docteur X et ne quittent pas l'appareil.
 | Fiche d'intervention d'urgence (alerte, ambulance, échanges horodatés) | Régulation | Opérateur, médecin, admin |
 | Journal d'audit (filtres en cours) | Journal d'audit | Admin |
 
+## Demande de consultation : le premier médecin disponible
+
+Depuis la v4.5.0, **le patient ne choisit plus son médecin**.
+
+1. Le patient décrit son besoin (`teleconsultation.html`), avec une spécialité facultative et, s'il vient d'un
+   pré-diagnostic, le dossier joint. Une seule demande en attente à la fois ; il peut l'annuler.
+2. La demande est envoyée aux **médecins disponibles et connectés** de la spécialité. S'il n'y en a aucun, elle va aux
+   généralistes disponibles. Si personne n'est en ligne, elle va à tous les médecins de la spécialité,
+   qui sont prévenus par notification et **par e-mail**.
+3. Les médecins voient la demande en temps réel (page **Consultations**) avec l'âge, le sexe et le motif, sans le nom du patient.
+4. **Le premier qui accepte l'obtient** : la prise est atomique en base, et les autres reçoivent « Un autre médecin a déjà pris
+   en charge cette demande ». La demande disparaît chez eux et leur notification est retirée.
+5. La conversation s'ouvre seule chez le patient, avec le motif comme premier message. Le médecin voit aussitôt le **dossier complet**.
+6. Une demande sans réponse est close après `DEMANDE_EXPIRATION_HEURES` (24 h par défaut), et le patient est prévenu.
+
+Les conversations existantes restent accessibles. Le patient peut toujours écrire ou appeler un médecin avec qui il a déjà consulté.
+
+**Dossier complet du patient** (bouton « Dossier » de la conversation, réservé au médecin de la consultation) :
+
+- l'identité : nom, sexe, âge, date de naissance, téléphone ;
+- le motif de la demande en cours ;
+- les **photos et documents de toutes ses consultations**, y compris avec d'autres médecins ;
+- ses pré-diagnostics et ordonnances, avec leurs photos ;
+- la liste de ses consultations et de ses alertes d'urgence.
+
+Chaque ouverture est tracée dans le journal d'audit (`dossier_consulte`, `photo_consultee`). Le médecin ne lit pas
+les conversations de ses confrères : il voit seulement les pièces jointes et la liste des consultations.
+
 ## Téléconsultation : disponibilité et pièces jointes
 
 **Disponibilité réelle des médecins**, mise à jour toute seule (événement temps réel « presence », vérifié toutes les 5 s) :
@@ -283,6 +318,18 @@ Dans le pré-diagnostic, **Prendre une photo** ouvre la caméra arrière dans l'
 - **Temps réel** : flux Server-Sent Events `/api/notifications/flux` ouvert avec un ticket à usage unique (`POST /api/notifications/ticket`). Repli automatique sur une interrogation toutes les 30 s si le flux est coupé.
 - **Regroupement** : plusieurs messages d'une même conversation donnent une seule notification (« 3 nouveaux messages de… »).
 - **Centre de notifications** dans la barre du haut, page d'historique `notifications.html` (filtres, non lues, pagination), pastilles du menu (messages, ordonnances, comptes à vérifier, urgences), compteur dans le titre de l'onglet, alertes du navigateur sur demande.
+- **E-mail** : quand l'utilisateur n'est pas connecté (aucun onglet ouvert depuis 90 s), ses nouvelles notifications lui sont
+  envoyées par e-mail en moins de 30 s, regroupées en un seul message. S'il est connecté mais ne lit pas une notification pendant
+  15 min (`EMAIL_DELAI_CONNECTE_MINUTES`), il la reçoit aussi. Une rafale de messages d'une même conversation donne un seul e-mail
+  tant qu'ils ne sont pas lus.
+  **Secret médical** : l'e-mail contient seulement le titre (« Nouveau message de Dr X », « Demande de consultation · Pédiatrie »),
+  jamais le contenu d'un message, le motif ni l'ordonnance. Le lien ouvre la page après connexion (`login.html?suite=…`).
+  Chacun peut désactiver ces e-mails dans **Mon compte**. Les adresses de démonstration (`@docteurx.cd`) ne reçoivent rien.
+- **Mise en service des e-mails** (Brevo, gratuit jusqu'à 300 e-mails/jour) : créer un compte sur brevo.com, puis
+  *Senders, Domains & Dedicated IPs → Domains → Add a domain* `docteurx.com`. Ajouter chez LWS (Zone DNS) les enregistrements TXT
+  (code Brevo, DKIM) et ajuster le SPF et le DMARC indiqués par Brevo. Créer ensuite une clé API
+  (*SMTP & API → API Keys*). Sur Render, mettre `EMAIL_FOURNISSEUR=brevo` et `EMAIL_CLE_API=<clé>` (secret).
+  L'admin vérifie l'envoi avec `POST /api/admin/emails/test` et voit les derniers envois avec `GET /api/admin/emails`.
 - Les connexions temps réel sont gardées en mémoire : prévu pour **une seule instance** du service. Pour plusieurs instances, il faudra un relais (Redis, PostgreSQL LISTEN/NOTIFY).
 
 ## Appels audio et vidéo
@@ -313,6 +360,7 @@ Préfixe `/api`, authentification par cookie de session (navigateur) ou `Authori
 | GET      | /auth/moi                               | connecté                 | Profil et statut du compte |
 | POST     | /auth/mot-de-passe · /auth/deconnexion · /auth/cookie | connecté   | Changer le mot de passe, se déconnecter, reprendre une ancienne session |
 | PUT      | /compte                                 | connecté                 | Nom, téléphone |
+| PUT      | /compte/preferences                     | connecté                 | `notificationsEmail` : copie des notifications par e-mail |
 | POST/DELETE | /compte/consentement                 | patient                  | Donner / retirer le consentement aux données de santé |
 | GET      | /notifications?avant=&filtre=&nonLues=  | connecté                 | Historique paginé |
 | GET      | /notifications/resume                   | connecté                 | Compteurs du menu |
@@ -324,7 +372,12 @@ Préfixe `/api`, authentification par cookie de session (navigateur) ou `Authori
 | GET      | /medecins · /medecins/{id}              | connecté                 | Médecins vérifiés uniquement |
 | GET      | /admin/comptes?statut= · /admin/comptes/{id} | admin, contrôleur   | Demandes et historique |
 | POST     | /admin/comptes/{id}/approbation · /refus · /suspension · /reactivation | admin, contrôleur | Décisions |
-| GET/POST | /conversations · /conversations/{id}/messages | patient, médecin vérifié | Messagerie (accusés de lecture) |
+| POST     | /demandes                                | patient                  | Demande de consultation (`motif`, `specialite` facultative, `ordonnanceId`) |
+| GET      | /demandes/miennes · /demandes/{id}       | patient, médecin         | Suivi de la demande (médecin attribué, conversation) |
+| GET      | /demandes/en-attente                     | médecin vérifié          | File des demandes visibles par ce médecin |
+| POST     | /demandes/{id}/acceptation · /annulation | médecin vérifié / patient | Prendre la demande (le premier gagne, les autres reçoivent 409) / annuler |
+| GET/POST | /conversations · /conversations/{id}/messages | patient, médecin vérifié | Messagerie (accusés de lecture). `POST /conversations` reprend seulement une conversation existante |
+| GET      | /conversations/{id}/dossier · /dossier/fichiers/{messageId} | médecin de la conversation | Dossier complet du patient, pièces jointes de ses consultations |
 | GET/POST | /ordonnances · /ordonnances/{id}/validation · /ajustement | médecin vérifié, admin | Forum |
 | POST/GET | /ordonnances/{id}/photos · /photos/{photo} | patient / soignants   | Photos jointes (3 max., 3 Mo) |
 | POST/GET | /urgences · /urgences/miennes            | patient                  | Signaler, suivre |
@@ -350,6 +403,7 @@ Préfixe `/api`, authentification par cookie de session (navigateur) ou `Authori
 | GET      | /officine/mouvements?medicamentId=&type=&avant= · /officine/journal?q=&avant= | pharmacien | Mouvements de stock, journal de la pharmacie |
 | GET/POST | /admin/utilisateurs · /admin/utilisateurs/{id}/suspension · /reactivation · /reinitialisation | admin | Comptes (création d'opérateurs, de contrôleurs et d'admins, mot de passe temporaire) |
 | GET      | /admin/journal · /admin/journal.csv      | admin                    | Journal d'audit, export |
+| GET/POST | /admin/emails · /admin/emails/test       | admin                    | Fournisseur, derniers e-mails, e-mail de test |
 | GET/POST | /admin/stats · /admin/dossiers · /admin/rendez-vous · /admin/actions/{type} | admin | Pilotage |
 
 ## CI/CD
@@ -370,7 +424,7 @@ Variante : créer un *Deploy Hook* dans Render, l'enregistrer dans GitHub comme 
 - Le mot de passe PostgreSQL transmis dans une conversation doit être renouvelé, puis renseigné
   uniquement comme variable secrète `DB_PASSWORD` sur Render.
 - Un serveur TURN pour les appels sur réseaux mobiles (`TURN_URLS`, `TURN_USERNAME`, `TURN_CREDENTIAL`).
-- `ADMIN_PASSWORD` défini, `DEMO_LOGIN=false`, `DEMO_DATA=false`, `CORS_ORIGINS` limité au domaine du site.
+- `ADMIN_PASSWORD` défini, `DEMO_LOGIN=false`, `DEMO_DATA=false`, `CORS_ORIGINS` limité au domaine du site, `APP_URL=https://docteurx.com`.
 - La vérification du numéro d'Ordre reste manuelle (pas de registre public en ligne) : conservez
   la confirmation écrite de l'Ordre pour chaque approbation.
 - FlexPay en production : identifiants de production, `FLEXPAY_URL` de production et test d'un vrai paiement de faible montant ;
@@ -379,6 +433,7 @@ Variante : créer un *Deploy Hook* dans Render, l'enregistrer dans GitHub comme 
 - Supprimer ou désactiver les deux officines de démonstration (`DEMO_DATA=false` sur une base neuve).
 - Créer les comptes des opérateurs d'urgence réels (page Utilisateurs) et organiser leurs gardes.
 - Faire valider `cgu.html` et `confidentialite.html` par un juriste et les compléter (responsable, délégué).
-- Non encore branchés : envoi réel des SMS et e-mails (rappels, mot de passe oublié), QR code sur
+- E-mails : brancher Brevo (voir « Notifications ») et vérifier le domaine `docteurx.com`. Sinon les e-mails restent en mode journal.
+- Non encore branchés : SMS, e-mail de mot de passe oublié, QR code sur
   l'ordonnance imprimée (le code de vérification y figure déjà), migrations Flyway. Les ambulances sont enregistrées
   par l'opérateur après confirmation du service : aucune liaison automatique avec un service d'ambulance.

@@ -22,7 +22,7 @@ public class InfoController {
 
     @GetMapping("/api/info")
     public Map<String, Object> info() {
-        return Map.of("application", "Docteur X", "version", "4.4.2", "base", "PostgreSQL", "mode", "serveur",
+        return Map.of("application", "Docteur X", "version", "4.5.0", "base", "PostgreSQL", "mode", "serveur",
                 "connexionDemo", auth.connexionDemoActive(), "relaisUrgenceSecondes", urgences.delaiRelaisSecondes(),
                 "versionCgu", AuthService.VERSION_CGU, "versionConsentement", AuthService.VERSION_CONSENTEMENT);
     }

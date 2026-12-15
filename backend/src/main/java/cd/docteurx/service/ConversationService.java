@@ -42,9 +42,16 @@ public class ConversationService {
         this.notificationService = notificationService;
     }
 
+    /**
+     * Ancien choix direct d'un médecin : désormais réservé à la reprise d'une conversation déjà existante.
+     * Une nouvelle mise en relation passe par une demande de consultation (premier médecin disponible).
+     */
     @Transactional
     public ConversationDto ouvrir(Utilisateur patient, Long medecinId) {
         if (medecinId == null) throw ApiException.requeteInvalide("Choisissez un médecin.");
+        Medecin choisi = medecins.findById(medecinId).orElseThrow(() -> ApiException.introuvable("Médecin"));
+        if (choisi.getUtilisateur() == null || conversations.findByPatientIdAndMedecinId(patient.getId(), choisi.getUtilisateur().getId()).isEmpty())
+            throw ApiException.conflit("Le médecin vous est attribué automatiquement : envoyez une demande de consultation, le premier médecin disponible vous répondra.");
         Medecin fiche = medecins.findById(medecinId).orElseThrow(() -> ApiException.introuvable("Médecin"));
         Utilisateur medecin = fiche.getUtilisateur();
         if (medecin == null || medecin.getRole() != Role.MEDECIN || !medecin.estActif())

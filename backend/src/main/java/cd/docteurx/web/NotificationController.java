@@ -14,10 +14,13 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 @RequestMapping("/api/notifications")
 public class NotificationController {
 
+    private final cd.docteurx.service.DemandeConsultationService demandes;
+
     private final NotificationService service;
     private final DiffuseurTempsReel diffuseur;
 
-    public NotificationController(NotificationService service, DiffuseurTempsReel diffuseur) {
+    public NotificationController(NotificationService service, DiffuseurTempsReel diffuseur, cd.docteurx.service.DemandeConsultationService demandes) {
+        this.demandes = demandes;
         this.service = service;
         this.diffuseur = diffuseur;
     }
@@ -35,7 +38,9 @@ public class NotificationController {
     /** Compteurs des pastilles du menu et statut du compte. */
     @GetMapping("/resume")
     public ResumeDto resume(HttpServletRequest request) {
-        return service.resume(Acces.exigerCompte(request));
+        var u = Acces.exigerCompte(request);
+        var r = service.resume(u);
+        return u.getRole() == cd.docteurx.domain.Role.MEDECIN ? r.avecDemandes(demandes.compterPour(u)) : r;
     }
 
     @PostMapping("/{id}/lecture")

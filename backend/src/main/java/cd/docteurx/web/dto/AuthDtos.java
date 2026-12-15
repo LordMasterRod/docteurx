@@ -30,7 +30,8 @@ public final class AuthDtos {
     public record UtilisateurDto(Long id, String nom, String email, String role, String statut,
                                  String numeroOrdre, String motif, String telephone,
                                  Boolean doitChangerMotDePasse, Boolean enGarde, Instant consentementSante,
-                                 String consentementVersion, java.time.LocalDate dateNaissance, String sexe) {
+                                 String consentementVersion, java.time.LocalDate dateNaissance, String sexe,
+                                 boolean notificationsEmail) {
         public static UtilisateurDto de(Utilisateur u) {
             boolean pro = u.getRole() == Role.MEDECIN || u.getRole() == Role.PHARMACIEN;
             return new UtilisateurDto(u.getId(), u.getNom(), u.getEmail(), u.getRole().code(),
@@ -39,7 +40,8 @@ public final class AuthDtos {
                     u.doitChangerMotDePasse() ? Boolean.TRUE : null,
                     u.getRole() == Role.URGENTISTE ? u.estEnGarde() : null,
                     u.getConsentementSanteLe(), u.getConsentementSanteVersion(),
-                    u.getRole() == Role.PATIENT ? u.getDateNaissance() : null, u.getRole() == Role.PATIENT ? u.getSexe() : null);
+                    u.getRole() == Role.PATIENT ? u.getDateNaissance() : null, u.getRole() == Role.PATIENT ? u.getSexe() : null,
+                    u.veutNotificationsEmail());
         }
     }
 

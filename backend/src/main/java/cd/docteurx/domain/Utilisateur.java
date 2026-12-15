@@ -87,7 +87,14 @@ public class Utilisateur {
     @Column(name = "consentement_sante_version", length = 20)
     private String consentementSanteVersion;
 
+    /** Copie des notifications par e-mail quand l'utilisateur n'est pas connecté (null = oui). */
+    @Column(name = "notifications_email")
+    private Boolean notificationsEmail;
+
     protected Utilisateur() { }
+
+    public boolean veutNotificationsEmail() { return !Boolean.FALSE.equals(notificationsEmail); }
+    public void setNotificationsEmail(boolean v) { this.notificationsEmail = v; }
 
     public Utilisateur(String nom, String email, Role role, String motDePasse) {
         this.nom = nom;

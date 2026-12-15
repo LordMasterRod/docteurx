@@ -58,7 +58,7 @@ const DX_API = (() => {
       // Session expirée : retour à la connexion (sauf pendant la connexion elle-même)
       if (r.status === 401 && !path.startsWith('/auth/')) {
         clearSession();
-        if (!/login\.html$/.test(location.pathname)) location.replace('login.html');
+        if (!/login\.html$/.test(location.pathname)) location.replace(typeof lienConnexion === 'function' ? lienConnexion() : 'login.html');
       }
       if (r.status === 429 && !(data && data.erreur)) throw new ApiError('Trop de requêtes : patientez un instant.', 429);
       throw new ApiError((data && data.erreur) || `Erreur ${r.status}`, r.status);
@@ -82,7 +82,8 @@ const DX_API = (() => {
              numeroOrdre: u.numeroOrdre || null, motif: u.motif || null, telephone: u.telephone || null,
              doitChangerMotDePasse: !!u.doitChangerMotDePasse, enGarde: !!u.enGarde,
              consentementSante: u.consentementSante || null,
-             dateNaissance: u.dateNaissance || null, sexe: u.sexe || null };
+             dateNaissance: u.dateNaissance || null, sexe: u.sexe || null,
+             notificationsEmail: u.notificationsEmail !== false };
   }
   function openSession(s) {
     // Le jeton n'est gardé que si l'API est sur un autre domaine (sinon : cookie HttpOnly).

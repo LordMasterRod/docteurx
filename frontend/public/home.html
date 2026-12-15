@@ -7,7 +7,7 @@
 <title>Accueil · Docteur X</title>
 <link rel="icon" type="image/png" href="img/favicon.png">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
-<link rel="stylesheet" href="styles.css?v=4.4.2">
+<link rel="stylesheet" href="styles.css?v=4.5.0">
 </head>
 <body>
 <div class="app-shell">
@@ -95,10 +95,10 @@
   </div>
 </div>
 
-<script src="config.js?v=4.4.2"></script>
-<script src="api.js?v=4.4.2"></script>
-<script src="sidebar.js?v=4.4.2"></script>
-<script src="print.js?v=4.4.2"></script>
+<script src="config.js?v=4.5.0"></script>
+<script src="api.js?v=4.5.0"></script>
+<script src="sidebar.js?v=4.5.0"></script>
+<script src="print.js?v=4.5.0"></script>
 <script>
 const user = buildSidebar('home.html', 'Accueil');
 if (user) {
@@ -168,13 +168,12 @@ async function renderActivity() {
       </div>`);
   }
   const dispo = medecins.filter(d => d.disponibilite === 'now');
-  const specs = [...new Set((dispo.length ? dispo : medecins).map(d => d.specialite))].slice(0, 3).join(', ');
   rows.push(`
     <div class="list-row">
       <span class="tile-ico tone-violet"><i data-icon="video"></i></span>
-      <div class="grow"><div class="title">${dispo.length ? dispo.length + (dispo.length > 1 ? ' médecins disponibles' : ' médecin disponible') + ' maintenant' : 'Médecins vérifiés'}</div>
-        <div class="sub">${esc(specs || 'Messages et appels avec un médecin')}</div></div>
-      <a href="teleconsultation.html" class="btn btn-secondary btn-sm">Voir</a>
+      <div class="grow"><div class="title">${dispo.length ? dispo.length + (dispo.length > 1 ? ' médecins disponibles' : ' médecin disponible') + ' maintenant' : 'Consulter un médecin'}</div>
+        <div class="sub">Décrivez votre besoin : le premier médecin disponible vous répond</div></div>
+      <a href="teleconsultation.html" class="btn btn-secondary btn-sm">Demander</a>
     </div>
     <div class="list-row">
       <span class="tile-ico tone-green"><i data-icon="truck"></i></span>
